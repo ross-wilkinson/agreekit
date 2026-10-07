@@ -98,6 +98,12 @@ Lower-level pieces are available directly: `bland_altman`, `tost`,
   the same rows as independent covers about 55%.
 - `bias_margin` and `loa_margin` are tested against the Validation Study
   Designer's SciPy-generated fixtures when that repository sits alongside.
+- The exact interval reproduces the coefficients in Carkeet (2015), Table 1,
+  to the four decimals printed, and that paper's worked example.
+- The repeated-measures method reproduces the worked example in Bland and
+  Altman (2007) to six or more significant figures. Doing so showed that the
+  subject labels in that paper's Table 1 are shifted by one row for three
+  subjects; see [PAPERS.md](PAPERS.md).
 
 ```sh
 pytest               # everything, about 30 s
@@ -117,8 +123,10 @@ pytest -m "not slow" # skip the simulation checks
 ## References
 
 - Bland JM, Altman DG (1986). Statistical methods for assessing agreement
-  between two methods of clinical measurement. *Lancet*.
+  between two methods of clinical measurement. *Lancet* 1(8476):307-310.
 - Bland JM, Altman DG (2007). Agreement between methods of measurement with
-  multiple observations per individual. *J Biopharm Stat*.
+  multiple observations per individual. *J Biopharm Stat* 17(4):571-582.
 - Carkeet A (2015). Exact parametric confidence intervals for Bland-Altman
-  limits of agreement. *Optom Vis Sci*.
+  limits of agreement. *Optom Vis Sci* 92(3):e71-e80.
+
+Copies of these are kept untracked; [PAPERS.md](PAPERS.md) lists them.

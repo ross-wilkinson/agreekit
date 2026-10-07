@@ -5,3 +5,6 @@ __pycache__/
 .ruff_cache/
 dist/
 *.egg-info/
+
+# Copies of source papers and downloaded data: kept locally, never tracked.
+raw/
