@@ -5,14 +5,18 @@ from __future__ import annotations
 import math
 import warnings
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from enum import Enum
 
 import numpy as np
 import pandas as pd
+from scipy import stats
 
-from .agreement import bland_altman
+from .agreement import bayesian_assurance, bland_altman
 from .bootstrap import cluster_bootstrap
 from .design import Z_95
-from .variance import codes_for
+from .dominance import paired_cliffs_delta
+from .variance import codes_for, variance_components
 
 
 def percentile_label(p: float) -> str:
@@ -51,7 +55,9 @@ def error_metrics(
     return out
 
 
-def _one_group(diff, reference, subject, metric_options, k, confidence, n_boot, seed) -> pd.DataFrame:
+def _one_group(
+    diff, reference, subject, metric_options, k, confidence, n_boot, seed
+) -> pd.DataFrame:
     ba = bland_altman(diff, subject, k=k, confidence=confidence, n_boot=n_boot, seed=seed)
     vc = ba.components
     clustered = vc.n_obs > vc.n_subjects
@@ -70,8 +76,12 @@ def _one_group(diff, reference, subject, metric_options, k, confidence, n_boot, 
 
     pairs = np.column_stack([diff, reference])
     boot = cluster_bootstrap(
-        pairs, codes_for(subject, diff.size), metrics,
-        n_boot=n_boot, confidence=confidence, seed=seed,
+        pairs,
+        codes_for(subject, diff.size),
+        metrics,
+        n_boot=n_boot,
+        confidence=confidence,
+        seed=seed,
     )
     for name, value in metrics(pairs).items():
         rows.append((name, value, *boot[name], "cluster bootstrap"))
@@ -152,8 +162,10 @@ def agreement_table(
     """
     data = data.dropna(subset=[device, reference])
     metric_options = {
-        "percentiles": tuple(percentiles), "mape": mape,
-        "within": tuple(within), "within_pct": tuple(within_pct),
+        "percentiles": tuple(percentiles),
+        "mape": mape,
+        "within": tuple(within),
+        "within_pct": tuple(within_pct),
     }
 
     def analyse(frame: pd.DataFrame) -> pd.DataFrame:
@@ -165,14 +177,18 @@ def agreement_table(
     return split_by(data, by, subject, min_subjects, analyse)
 
 
-def methods_text(table: pd.DataFrame, *, k: float = Z_95, confidence: float = 0.95, n_boot: int = 2000) -> str:
+def methods_text(
+    table: pd.DataFrame, *, k: float = Z_95, confidence: float = 0.95, n_boot: int = 2000
+) -> str:
     """A methods paragraph describing how the numbers in `table` were computed."""
     level = f"{confidence * 100:g}%"
     clustered = bool((table["n_obs"] > table["n_subjects"]).any())
     parts = [
-        ("Agreement was assessed on the paired differences (device minus reference). "
-        f"Bias is the mean difference, and limits of agreement are bias ± {k:.2f} SD "
-        "(Bland & Altman, 1986).")
+        (
+            "Agreement was assessed on the paired differences (device minus reference). "
+            f"Bias is the mean difference, and limits of agreement are bias ± {k:.2f} SD "
+            "(Bland & Altman, 1986)."
+        )
     ]
     if clustered:
         parts.append(
@@ -192,3 +208,367 @@ def methods_text(table: pd.DataFrame, *, k: float = Z_95, confidence: float = 0.
             f"{n_boot:,} bootstrap resamples."
         )
     return " ".join(parts)
+
+
+# -- 4-Quadrant Commercial Launch Readiness Scorecard ---------------------
+
+
+class Quadrant(str, Enum):
+    """The 4 commercial launch readiness quadrants.
+
+    GREEN_GO:           Passes Gate 1 (Absolute) & Gate 2 (Parity)
+    AMBER_PARITY_RISK:   Passes Gate 1 (Absolute) & Fails Gate 2 (Parity)
+    AMBER_QUALITY_DEBT:  Fails Gate 1 (Absolute) & Passes Gate 2 (Parity)
+    RED_NOGO:           Fails Gate 1 (Absolute) & Fails Gate 2 (Parity)
+    """
+
+    GREEN_GO = "GREEN_GO"
+    AMBER_PARITY_RISK = "AMBER_PARITY_RISK"
+    AMBER_QUALITY_DEBT = "AMBER_QUALITY_DEBT"
+    RED_NOGO = "RED_NOGO"
+
+
+@dataclass(frozen=True)
+class KpiResult:
+    name: str
+    value: float
+    threshold: float
+    operator: str = ">="
+    ci: tuple[float, float] | None = None
+    passed: bool = True
+    priority: str = "critical"
+    unit: str = ""
+
+
+@dataclass(frozen=True)
+class ParityMetricResult:
+    name: str
+    diff_mean: float
+    margin: float
+    ci: tuple[float, float]
+    frequentist_passed: bool
+    assurance: float
+    assurance_passed: bool
+    cliffs_delta: float
+    cliffs_delta_passed: bool
+    passed: bool
+    tie_margin: float = 0.0
+    assurance_threshold: float = 0.90
+    cliffs_delta_threshold: float = -0.20
+    unit: str = ""
+    higher_is_better: bool = True
+
+
+@dataclass(frozen=True)
+class GateResult:
+    passed: bool
+    status: str
+    metrics: list[KpiResult] | list[ParityMetricResult]
+
+
+@dataclass(frozen=True)
+class LaunchScorecard:
+    quadrant: Quadrant
+    gate1: GateResult
+    gate2: GateResult
+    n_enrolled: int | None = None
+    n_analyzable: int | None = None
+    attrition_yield: float | None = None
+    title: str = "COMMERCIAL LAUNCH READINESS SCORECARD"
+
+    @property
+    def status_label(self) -> str:
+        if self.quadrant == Quadrant.GREEN_GO:
+            return "🟢 APPROVED (Quadrant 1: Green Go)"
+        elif self.quadrant == Quadrant.AMBER_PARITY_RISK:
+            return "🟡 CAUTION (Quadrant 2: Amber Parity Risk)"
+        elif self.quadrant == Quadrant.AMBER_QUALITY_DEBT:
+            return "🟡 CAUTION (Quadrant 3: Amber Quality Debt)"
+        else:
+            return "🔴 NO-GO (Quadrant 4: Red Light)"
+
+    def to_markdown(self) -> str:
+        """Formats the scorecard into an executive briefing table in markdown."""
+        sep = "=" * 60
+        lines = [
+            sep,
+            f"{self.title:^60}",
+            sep,
+            f"OVERALL LAUNCH STATUS: {self.status_label}\n",
+        ]
+
+        # Gate 1
+        g1_icon = "🟢 PASS" if self.gate1.passed else "🔴 FAIL"
+        lines.append(f"GATE 1: ABSOLUTE PERFORMANCE (vs. Reference)       {g1_icon}")
+        m1 = self.gate1.metrics
+        for i, m in enumerate(m1):
+            is_last = i == len(m1) - 1
+            prefix = "  └─ " if is_last else "  ├─ "
+            check = "✓" if m.passed else "✗"
+            unit_str = f" {m.unit}" if getattr(m, "unit", "") else ""
+            if getattr(m, "ci", None) is not None:
+                ci_str = f" [{m.ci[0]:.2f}, {m.ci[1]:.2f}]"
+            else:
+                ci_str = ""
+            adv_str = " (Advisory)" if getattr(m, "priority", "critical") != "critical" else ""
+            lines.append(
+                f"{prefix}{m.name}: {m.value:.2f}{unit_str}{ci_str} "
+                f"{check} (KPI {m.operator} {m.threshold:.2f}{unit_str}){adv_str}"
+            )
+        lines.append("")
+
+        # Gate 2
+        g2_icon = "🟢 PASS" if self.gate2.passed else "🔴 FAIL"
+        lines.append(f"GATE 2: PREDECESSOR PARITY (vs. Legacy Device)     {g2_icon}")
+        m2 = self.gate2.metrics
+        for i, m in enumerate(m2):
+            is_last = i == len(m2) - 1
+            p1_prefix = "  ├─ "
+            p2_prefix = "  ├─ "
+            p3_prefix = "  └─ " if is_last else "  ├─ "
+            unit_str = f" {m.unit}" if getattr(m, "unit", "") else ""
+            tau_str = f" (τ = {m.tie_margin:g}{unit_str})" if m.tie_margin > 0 else ""
+
+            if getattr(m, "higher_is_better", True):
+                # Frequentist
+                f_check = "✓" if m.frequentist_passed else "✗"
+                lines.append(
+                    f"{p1_prefix}Frequentist Lower Bound: {m.name} Δ = {m.ci[0]:+.2f}{unit_str} "
+                    f"{f_check} (Exceeds {-m.margin:+.2f}{unit_str})"
+                )
+                # Assurance
+                a_check = "✓" if m.assurance_passed else "✗"
+                lines.append(
+                    f"{p2_prefix}Bayesian Assurance: P(Non-Inferior) = {m.assurance:.2f} "
+                    f"{a_check} (Exceeds {m.assurance_threshold:.2f})"
+                )
+                # Cliff's Delta
+                cd_check = "✓" if m.cliffs_delta_passed else "✗"
+                lines.append(
+                    f"{p3_prefix}Paired Cliff's Delta: δ = {m.cliffs_delta:+.2f}{tau_str} "
+                    f"{cd_check} (Exceeds {m.cliffs_delta_threshold:+.2f})"
+                )
+            else:
+                # Frequentist (Lower error is better)
+                f_check = "✓" if m.frequentist_passed else "✗"
+                lines.append(
+                    f"{p1_prefix}Frequentist Upper Bound: {m.name} Δ = {m.ci[1]:+.2f}{unit_str} "
+                    f"{f_check} (Below {+m.margin:+.2f}{unit_str})"
+                )
+                # Assurance
+                a_check = "✓" if m.assurance_passed else "✗"
+                lines.append(
+                    f"{p2_prefix}Bayesian Assurance: P(Non-Inferior) = {m.assurance:.2f} "
+                    f"{a_check} (Exceeds {m.assurance_threshold:.2f})"
+                )
+                # Cliff's Delta
+                cd_check = "✓" if m.cliffs_delta_passed else "✗"
+                lines.append(
+                    f"{p3_prefix}Paired Cliff's Delta: δ = {m.cliffs_delta:+.2f}{tau_str} "
+                    f"{cd_check} (Below {abs(m.cliffs_delta_threshold):+.2f})"
+                )
+
+        if self.n_enrolled is not None or self.n_analyzable is not None:
+            lines.append("")
+            enrolled_str = f"Enrolled N={self.n_enrolled}" if self.n_enrolled else ""
+            analyzable_str = f"Analyzable N={self.n_analyzable}" if self.n_analyzable else ""
+            yield_val = self.attrition_yield
+            if yield_val is None and self.n_enrolled and self.n_analyzable:
+                yield_val = self.n_analyzable / self.n_enrolled
+            yield_str = f" ({yield_val * 100:.1f}% Yield)" if yield_val is not None else ""
+            parts = [p for p in [enrolled_str, analyzable_str] if p]
+            info = " | ".join(parts) + yield_str
+            lines.append(f"STUDY ATTRITION: {info}")
+
+        lines.append(sep)
+        return "\n".join(lines)
+
+
+def evaluate_kpi(
+    name: str,
+    value: float,
+    threshold: float,
+    *,
+    operator: str = ">=",
+    ci: tuple[float, float] | None = None,
+    require_ci_pass: bool = False,
+    priority: str = "critical",
+    unit: str = "",
+) -> KpiResult:
+    """Evaluates an absolute KPI threshold against value (or CI bounds if require_ci_pass=True)."""
+    target = (
+        value
+        if (ci is None or not require_ci_pass)
+        else (ci[0] if operator in (">=", ">") else ci[1])
+    )
+    if operator == ">=":
+        passed = target >= threshold
+    elif operator == ">":
+        passed = target > threshold
+    elif operator == "<=":
+        passed = target <= threshold
+    elif operator == "<":
+        passed = target < threshold
+    else:
+        raise ValueError(f"unsupported operator: {operator}")
+    return KpiResult(
+        name=name,
+        value=value,
+        threshold=threshold,
+        operator=operator,
+        ci=ci,
+        passed=bool(passed),
+        priority=priority,
+        unit=unit,
+    )
+
+
+def evaluate_parity_metric(
+    name: str,
+    diff: np.ndarray,
+    margin: float,
+    *,
+    subject: np.ndarray | None = None,
+    confidence: float = 0.95,
+    assurance_threshold: float = 0.90,
+    cliffs_delta_threshold: float = -0.20,
+    tie_margin: float = 0.0,
+    n_boot: int = 1000,
+    seed: int | None = None,
+    unit: str = "",
+    higher_is_better: bool = True,
+) -> ParityMetricResult:
+    """Evaluates Gate 2 Predecessor Parity using the Tri-Perspective methodology.
+
+    1. Frequentist Non-Inferiority:
+       - If higher_is_better: 95% CI lower bound > -margin
+       - If lower_is_better: 95% CI upper bound < margin
+    2. Bayesian Assurance:
+       - If higher_is_better: P(theta > -margin | Data) >= assurance_threshold
+       - If lower_is_better: P(theta < margin | Data) >= assurance_threshold
+    3. Paired Cliff's Delta:
+       - If higher_is_better: delta >= cliffs_delta_threshold (e.g. >= -0.20)
+       - If lower_is_better: delta <= abs(cliffs_delta_threshold) (e.g. <= 0.20)
+    """
+    diff = np.asarray(diff, dtype=float).ravel()
+    if diff.size == 0:
+        raise ValueError("diff cannot be empty")
+    if np.isnan(diff).any():
+        raise ValueError("diff contains missing values; drop them before calling")
+    if np.isinf(diff).any():
+        raise ValueError("diff contains non-finite values; drop them before calling")
+    if subject is not None and np.asarray(subject).size != diff.size:
+        raise ValueError("subject must have the same length as diff")
+    if math.isnan(margin) or margin <= 0:
+        raise ValueError("margin must be positive")
+    if tie_margin < 0:
+        raise ValueError("tie_margin must be non-negative")
+
+    codes = codes_for(subject, diff.size)
+    vc = variance_components(diff, codes)
+    if vc.n_subjects < 2:
+        raise ValueError("at least two subjects are needed")
+
+    se = math.sqrt(vc.var_mean)
+    df = vc.n_subjects - 1
+    t_crit = float(stats.t.ppf(0.5 + confidence / 2, df))
+    ci = (vc.mean - t_crit * se, vc.mean + t_crit * se)
+
+    # Perspective 1: Frequentist Non-Inferiority
+    if higher_is_better:
+        frequentist_passed = ci[0] > -margin
+    else:
+        frequentist_passed = ci[1] < margin
+
+    # Perspective 2: Bayesian Assurance
+    alt = "greater" if higher_is_better else "less"
+    assurance = bayesian_assurance(diff, margin, subject=subject, alternative=alt)
+    assurance_passed = assurance >= assurance_threshold
+
+    # Perspective 3: Paired Cliff's Delta with tie margin
+    cd = paired_cliffs_delta(
+        diff,
+        np.zeros_like(diff),
+        margin=tie_margin,
+        subject=subject,
+        confidence=confidence,
+        n_boot=n_boot,
+        seed=seed,
+    )
+    cliffs_delta = cd.delta
+    if higher_is_better:
+        cliffs_delta_passed = cliffs_delta >= cliffs_delta_threshold
+    else:
+        cliffs_delta_passed = cliffs_delta <= abs(cliffs_delta_threshold)
+
+    passed = frequentist_passed and assurance_passed and cliffs_delta_passed
+
+    return ParityMetricResult(
+        name=name,
+        diff_mean=vc.mean,
+        margin=margin,
+        ci=ci,
+        frequentist_passed=frequentist_passed,
+        assurance=assurance,
+        assurance_passed=assurance_passed,
+        cliffs_delta=cliffs_delta,
+        cliffs_delta_passed=cliffs_delta_passed,
+        passed=passed,
+        tie_margin=tie_margin,
+        assurance_threshold=assurance_threshold,
+        cliffs_delta_threshold=cliffs_delta_threshold,
+        unit=unit,
+        higher_is_better=higher_is_better,
+    )
+
+
+def launch_readiness_scorecard(
+    gate1_metrics: Sequence[KpiResult],
+    gate2_metrics: Sequence[ParityMetricResult],
+    *,
+    strict_kpis: bool = False,
+    n_enrolled: int | None = None,
+    n_analyzable: int | None = None,
+    attrition_yield: float | None = None,
+    title: str = "COMMERCIAL LAUNCH READINESS SCORECARD",
+) -> LaunchScorecard:
+    """Produces the Two-Gate 4-Quadrant Launch Readiness Scorecard."""
+    if not gate1_metrics and not gate2_metrics:
+        raise ValueError("at least one metric must be provided across Gate 1 or Gate 2")
+
+    if not strict_kpis and gate1_metrics:
+        critical_m = [m for m in gate1_metrics if getattr(m, "priority", "critical") == "critical"]
+        gate1_passed = all(m.passed for m in critical_m) if critical_m else all(m.passed for m in gate1_metrics)
+    else:
+        gate1_passed = all(m.passed for m in gate1_metrics) if gate1_metrics else True
+    gate2_passed = all(m.passed for m in gate2_metrics) if gate2_metrics else True
+
+    if gate1_passed and gate2_passed:
+        quadrant = Quadrant.GREEN_GO
+    elif gate1_passed and not gate2_passed:
+        quadrant = Quadrant.AMBER_PARITY_RISK
+    elif not gate1_passed and gate2_passed:
+        quadrant = Quadrant.AMBER_QUALITY_DEBT
+    else:
+        quadrant = Quadrant.RED_NOGO
+
+    gate1_res = GateResult(
+        passed=gate1_passed,
+        status="PASS" if gate1_passed else "FAIL",
+        metrics=list(gate1_metrics),
+    )
+    gate2_res = GateResult(
+        passed=gate2_passed,
+        status="PASS" if gate2_passed else "FAIL",
+        metrics=list(gate2_metrics),
+    )
+
+    return LaunchScorecard(
+        quadrant=quadrant,
+        gate1=gate1_res,
+        gate2=gate2_res,
+        n_enrolled=n_enrolled,
+        n_analyzable=n_analyzable,
+        attrition_yield=attrition_yield,
+        title=title,
+    )

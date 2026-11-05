@@ -38,7 +38,9 @@ def _loa_point(diff: np.ndarray, codes: np.ndarray, k: float) -> dict[str, float
     return {"loa_lower": vc.mean - k * sd, "loa_upper": vc.mean + k * sd}
 
 
-def exact_loa_ci(bias: float, sd: float, n: int, k: float, confidence: float) -> tuple[Interval, Interval]:
+def exact_loa_ci(
+    bias: float, sd: float, n: int, k: float, confidence: float
+) -> tuple[Interval, Interval]:
     """Exact intervals for each limit of agreement (Carkeet 2015).
 
     sqrt(n) * (bias_hat - limit) / s follows a non-central t with n-1 degrees
@@ -87,17 +89,28 @@ def bland_altman(
         method = "exact"
     else:
         boot = cluster_bootstrap(
-            diff, codes, lambda d, c: _loa_point(d, c, k),
-            n_boot=n_boot, confidence=confidence, seed=seed,
+            diff,
+            codes,
+            lambda d, c: _loa_point(d, c, k),
+            n_boot=n_boot,
+            confidence=confidence,
+            seed=seed,
         )
         lower_ci, upper_ci = boot["loa_lower"], boot["loa_upper"]
         method = "cluster bootstrap"
 
     return BlandAltman(
-        components=vc, k=k, confidence=confidence,
-        bias=vc.mean, bias_ci=(vc.mean - half, vc.mean + half), sd=sd,
-        loa_lower=lower, loa_upper=upper,
-        loa_lower_ci=lower_ci, loa_upper_ci=upper_ci, loa_ci_method=method,
+        components=vc,
+        k=k,
+        confidence=confidence,
+        bias=vc.mean,
+        bias_ci=(vc.mean - half, vc.mean + half),
+        sd=sd,
+        loa_lower=lower,
+        loa_upper=upper,
+        loa_lower_ci=lower_ci,
+        loa_upper_ci=upper_ci,
+        loa_ci_method=method,
     )
 
 
@@ -127,4 +140,118 @@ def tost(diff, margin: float, subject=None, *, alpha: float = 0.05) -> Equivalen
     p_upper = float(stats.t.cdf((vc.mean - margin) / se, df))
     p_value = max(p_lower, p_upper)
     half = float(stats.t.ppf(1 - alpha, df)) * se
-    return Equivalence(margin, alpha, vc.mean, (vc.mean - half, vc.mean + half), p_value, p_value < alpha)
+    return Equivalence(
+        margin, alpha, vc.mean, (vc.mean - half, vc.mean + half), p_value, p_value < alpha
+    )
+
+
+def bayesian_assurance(
+    diff,
+    margin: float,
+    subject=None,
+    prior_mean: float = 0.0,
+    prior_variance: float = 1e6,
+    *,
+    alternative: str = "greater",
+) -> float:
+    """Calculates posterior probability that new device is non-inferior: P(theta > -margin | Data).
+
+    Accounts for subject clustering in the standard error of the mean difference.
+    Under a conjugate Normal prior on theta ~ N(prior_mean, prior_variance) and
+    marginal Student-t likelihood with degrees of freedom df = n_subjects - 1.
+    """
+    if math.isnan(margin) or margin <= 0:
+        raise ValueError("margin must be positive")
+    if math.isnan(prior_variance) or prior_variance <= 0:
+        raise ValueError("prior_variance must be positive")
+    if alternative not in ("greater", "less"):
+        raise ValueError('alternative must be "greater" or "less"')
+
+    diff = np.asarray(diff, dtype=float).ravel()
+    if diff.size == 0:
+        raise ValueError("diff cannot be empty")
+    if np.isnan(diff).any():
+        raise ValueError("diff contains missing values; drop them before calling")
+    if np.isinf(diff).any():
+        raise ValueError("diff contains non-finite values; drop them before calling")
+
+    if subject is not None and np.asarray(subject).size != diff.size:
+        raise ValueError("subject must have the same length as diff")
+
+    codes = codes_for(subject, diff.size)
+    vc = variance_components(diff, codes)
+    if vc.n_subjects < 2:
+        raise ValueError("at least two subjects are needed")
+
+    y_bar = vc.mean
+    var_mean = vc.var_mean
+    df = vc.n_subjects - 1
+
+    if var_mean == 0:
+        if alternative == "greater":
+            return 1.0 if y_bar > -margin else 0.0
+        else:
+            return 1.0 if y_bar < margin else 0.0
+
+    tau_0 = 1.0 / prior_variance if not math.isinf(prior_variance) else 0.0
+    tau_data = 1.0 / var_mean
+    tau_post = tau_0 + tau_data
+    var_post = 1.0 / tau_post
+    mu_post = var_post * (tau_0 * prior_mean + tau_data * y_bar)
+    se_post = math.sqrt(var_post)
+
+    if alternative == "greater":
+        t_stat = (-margin - mu_post) / se_post
+        prob = float(stats.t.sf(t_stat, df))
+    else:
+        t_stat = (margin - mu_post) / se_post
+        prob = float(stats.t.cdf(t_stat, df))
+
+    return min(1.0, max(0.0, prob))
+
+
+def predecessor_power_prior(
+    predecessor_diff: np.ndarray,
+    n_current_subjects: int,
+    *,
+    alpha_0: float = 0.5,
+    hardware_modified: bool = False,
+    subject=None,
+) -> tuple[float, float]:
+    """Computes FDA-compliant (prior_mean, prior_variance) with power-prior discount.
+
+    Enforces Guardrail 1 & ADR-005 / ADR-006:
+    1. If hardware_modified is True (optical stack, geometry, mass shift):
+       Forces alpha_0 = 0 (uninformative prior), preventing prior masking of degradation.
+    2. FDA Sample Size Cap: Borrowed effective sample size cannot exceed current trial size:
+       effective_borrowed = min(alpha_0 * n_predecessor, n_current_subjects).
+    """
+    if n_current_subjects < 1:
+        raise ValueError("n_current_subjects must be at least 1")
+    if not (0.0 <= alpha_0 <= 1.0):
+        raise ValueError("alpha_0 must be in [0, 1]")
+
+    if hardware_modified or alpha_0 == 0.0:
+        return 0.0, 1e6
+
+    diff = np.asarray(predecessor_diff, dtype=float).ravel()
+    if diff.size == 0:
+        raise ValueError("predecessor_diff cannot be empty")
+    if np.isnan(diff).any():
+        raise ValueError("predecessor_diff contains missing values")
+    if np.isinf(diff).any():
+        raise ValueError("predecessor_diff contains non-finite values")
+    if subject is not None and np.asarray(subject).size != diff.size:
+        raise ValueError("subject must have the same length as predecessor_diff")
+
+    codes = codes_for(subject, diff.size)
+    vc = variance_components(diff, codes)
+    if vc.n_subjects < 1:
+        raise ValueError("at least one predecessor subject is needed")
+
+    effective_borrowed = min(alpha_0 * vc.n_subjects, float(n_current_subjects))
+    if effective_borrowed <= 0.0 or vc.var_mean <= 0.0:
+        return float(vc.mean), 1e6
+
+    prior_variance = float(vc.var_mean * (vc.n_subjects / effective_borrowed))
+    return float(vc.mean), prior_variance

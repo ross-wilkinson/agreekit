@@ -9,6 +9,7 @@ study, pass the effective sample size rather than the row count.
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 
 from scipy import stats
 
@@ -32,3 +33,88 @@ def loa_margin(n: float, confidence: float = 0.95, k: float = Z_95) -> float:
         return float("nan")
     variance = 1 / n + k * k / (2 * (n - 1))
     return float(stats.t.ppf(0.5 + confidence / 2, n - 1)) * math.sqrt(variance)
+
+
+def sample_size_paired_non_inferiority(
+    margin: float,
+    delta: float = 0.0,
+    sigma: float | None = None,
+    rho: float = 0.90,
+    sigma_pair: float | None = None,
+    alpha: float = 0.025,
+    power: float = 0.80,
+    *,
+    higher_is_better: bool = False,
+) -> int:
+    """Computes sample size for paired algorithm comparisons on the same hardware/data.
+
+    sigma_pair^2 = 2 * sigma^2 * (1 - rho) if sigma and rho provided.
+    Prevents the 10x oversizing error committed by generic AI agents.
+
+    For error metrics (higher_is_better=False, default), delta > 0 represents degradation
+    and delta < 0 represents improvement (gap = margin - delta).
+    For score/agreement metrics (higher_is_better=True), delta < 0 represents degradation
+    and delta > 0 represents improvement (gap = margin + delta).
+    """
+    if math.isnan(margin) or margin <= 0:
+        raise ValueError("margin must be positive")
+    if higher_is_better:
+        gap = margin + delta
+        if gap <= 0:
+            raise ValueError("delta must be greater than -margin for non-inferiority")
+    else:
+        gap = margin - delta
+        if gap <= 0:
+            raise ValueError("delta must be smaller than margin for non-inferiority")
+    if not (0 < alpha < 1):
+        raise ValueError("alpha must be between 0 and 1")
+    if not (0 < power < 1):
+        raise ValueError("power must be between 0 and 1")
+
+    if sigma_pair is not None and sigma is not None:
+        raise ValueError("specify either sigma or sigma_pair, not both")
+
+    if sigma_pair is not None:
+        if sigma_pair <= 0:
+            raise ValueError("sigma_pair must be positive")
+        var_pair = sigma_pair**2
+    elif sigma is not None:
+        if sigma <= 0:
+            raise ValueError("sigma must be positive")
+        if not (-1.0 <= rho < 1.0):
+            raise ValueError("rho must be in [-1, 1)")
+        var_pair = 2.0 * (sigma**2) * (1.0 - rho)
+        if var_pair <= 0:
+            raise ValueError("paired variance must be positive")
+    else:
+        raise ValueError("either sigma or sigma_pair must be provided")
+
+    z_alpha = float(stats.norm.ppf(1.0 - alpha))
+    z_beta = float(stats.norm.ppf(power))
+    n = ((z_alpha + z_beta) ** 2 * var_pair) / (gap**2)
+    return max(2, math.ceil(n))
+
+
+def sample_size_for_attrition(
+    n_analyzable: int,
+    dropout_rates: Sequence[float] | float,
+) -> int:
+    """Computes required enrolled sample size given compound attrition / dropout rates.
+
+    N_enrolled = ceil(N_analyzable / prod(1 - d_i))
+    """
+    if n_analyzable < 1:
+        raise ValueError("n_analyzable must be at least 1")
+    if isinstance(dropout_rates, (int, float)):
+        rates = [float(dropout_rates)]
+    else:
+        rates = [float(r) for r in dropout_rates]
+
+    retention = 1.0
+    for r in rates:
+        if not (0.0 <= r < 1.0):
+            raise ValueError("dropout rate must be in [0, 1)")
+        retention *= 1.0 - r
+    if retention <= 0:
+        raise ValueError("cumulative retention must be positive")
+    return math.ceil(n_analyzable / retention)
