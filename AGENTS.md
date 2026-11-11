@@ -10,6 +10,7 @@ endpoints:
     type: "litert"
     path: "~/.litert-lm/models/gemma4-26b/model.litertlm"
 ---
+
 # AGENTS.md — AgreeKit Execution Rules
 
 ## 1. Ground Rules & Context Conservation
