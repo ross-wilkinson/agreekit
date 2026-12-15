@@ -1,5 +1,12 @@
 """Agreement statistics for measurement-validation studies."""
 
+from importlib.metadata import PackageNotFoundError, version
+
+try:
+    __version__ = version("agreekit")
+except PackageNotFoundError:  # running from a source tree without installing
+    __version__ = "0.0.0"
+
 from .aggressor import (
     AggressorResult,
     aggressor_metrics,

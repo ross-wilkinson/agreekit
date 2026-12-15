@@ -8,16 +8,21 @@ Analysing those rows as if they were independent is the most common error in
 published validation work, and it makes every interval too narrow. agreekit
 takes the subject column as a first-class input and gets the intervals right.
 
-It is the analysis counterpart to the
-[Validation Study Designer](https://ross-wilkinson.github.io/validation-study-designer/):
-the Designer sizes a study for a stated precision, and agreekit reports the
-precision the study achieved, on the same estimands.
+It is the analysis counterpart to
+[Open Wearable Validation](https://openwearablevalidation.org): its Protocol
+Studio sizes a study for a stated precision, and agreekit reports the precision
+the study achieved, on the same estimands.
 
 ## Install
 
+agreekit isn't on PyPI yet. Install it from GitHub:
+
 ```sh
-pip install -e ".[dev]"
+pip install git+https://github.com/ross-wilkinson/agreekit
 ```
+
+To work on agreekit itself, clone the repository and run
+`pip install -e ".[dev]"`.
 
 ## Use
 
@@ -103,7 +108,7 @@ Lower-level pieces are available directly: `bland_altman`, `tost`,
 - The repeated-measures method reproduces the worked example in Bland and
   Altman (2007) to six or more significant figures. Doing so showed that the
   subject labels in that paper's Table 1 are shifted by one row for three
-  subjects; see [PAPERS.md](PAPERS.md).
+  subjects; see [PAPERS.md](https://github.com/ross-wilkinson/agreekit/blob/main/PAPERS.md).
 
 ```sh
 pytest               # everything, about 30 s
@@ -129,4 +134,4 @@ pytest -m "not slow" # skip the simulation checks
 - Carkeet A (2015). Exact parametric confidence intervals for Bland-Altman
   limits of agreement. *Optom Vis Sci* 92(3):e71-e80.
 
-Copies of these are kept untracked; [PAPERS.md](PAPERS.md) lists them.
+Copies of these are kept untracked; [PAPERS.md](https://github.com/ross-wilkinson/agreekit/blob/main/PAPERS.md) lists them.

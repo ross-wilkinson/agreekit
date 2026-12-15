@@ -15,3 +15,6 @@ CLAUDE.md
 HANDOFF.md
 .github/directives/
 .claude/
+
+# Local JS tooling caches
+node_modules/
