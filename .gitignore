@@ -8,3 +8,10 @@ dist/
 
 # Copies of source papers and downloaded data: kept locally, never tracked.
 raw/
+
+# Internal working notes: kept locally, not published
+AGENTS.md
+CLAUDE.md
+HANDOFF.md
+.github/directives/
+.claude/
