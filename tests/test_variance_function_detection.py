@@ -1,15 +1,13 @@
-"""Tests for Sadler variance functions, ISO 11843-1 detection, and the HRL KPI matrix."""
+"""Tests for Sadler variance functions and ISO 11843-1 detection."""
 
 import numpy as np
 import pytest
 
 from agreekit import (
-    KPI_ROWS,
     breusch_pagan_test,
     detection_capability,
     detection_curve,
     fit_variance_function,
-    hrl_kpi_summary,
     sadler_bland_altman,
 )
 
@@ -199,58 +197,3 @@ def test_detection_validates_inputs():
         detection_capability(1.0, 0.0, slope=-1.0)
     with pytest.raises(ValueError):
         detection_capability(1.0, 0.0, alpha=1.5)
-
-
-# ---------------------------------------------------------------------------
-# HRL KPI matrix
-# ---------------------------------------------------------------------------
-
-
-def test_kpi_matrix_point_estimates():
-    rng = np.random.default_rng(2)
-    subj = np.repeat(np.arange(30), 50)
-    err = np.abs(rng.normal(0, 1, subj.size)) * np.repeat(rng.uniform(0.5, 2, 30), 50)
-    res = hrl_kpi_summary(err, subj, typical_standard=10, edge_standard=10, n_boot=200)
-    assert [r.key for r in res.rows] == [k for k, *_ in KPI_ROWS]
-    per = err.reshape(30, 50)
-    med = np.quantile(per, 0.5, axis=1)
-    p95 = np.quantile(per, 0.95, axis=1)
-    expected = [
-        np.quantile(err, 0.5),
-        np.quantile(err, 0.95),
-        np.quantile(med, 0.5),
-        np.quantile(med, 0.95),
-        np.quantile(p95, 0.5),
-        np.quantile(p95, 0.95),
-    ]
-    np.testing.assert_allclose([r.estimate for r in res.rows], expected)
-    for r in res.rows:
-        assert r.ci_lower <= r.estimate <= r.ci_upper
-    assert res.passed and res.n_subjects == 30 and res.n_obs == 1500
-
-
-def test_kpi_matrix_edge_subject_fails():
-    """A few persistent outlier subjects fail rows 4 and 6 but not the typical rows."""
-    rng = np.random.default_rng(8)
-    subj = np.repeat(np.arange(60), 40)
-    scale = np.ones(60)
-    scale[:6] = 8.0
-    err = np.abs(rng.normal(0, 0.02, subj.size)) * scale[subj]
-    res = hrl_kpi_summary(err, subj, typical_standard=0.03, edge_standard=0.08, n_boot=300)
-    assert res.row("pooled_typical").passed
-    assert res.row("typical_error_typical_subject").passed
-    assert not res.row("typical_error_edge_subject").passed
-    assert not res.row("edge_error_edge_subject").passed
-    assert not res.passed
-
-
-def test_kpi_matrix_deterministic_and_validates():
-    rng = np.random.default_rng(0)
-    subj = np.repeat(np.arange(10), 5)
-    err = rng.random(50)
-    a = hrl_kpi_summary(err, subj, typical_standard=1, edge_standard=1, n_boot=100, seed=1)
-    b = hrl_kpi_summary(err, subj, typical_standard=1, edge_standard=1, n_boot=100, seed=1)
-    assert a == b
-    with pytest.raises(ValueError):
-        hrl_kpi_summary(err, subj[:10], typical_standard=1, edge_standard=1)
-

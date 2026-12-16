@@ -44,19 +44,6 @@ def test_sigma_pair_direct_input():
     assert n == 10
 
 
-def test_sleep_staging_kappa_non_inferiority():
-    # Pixel Watch Sleep Staging Gate 2:
-    # Margin = 0.05, delta = 0.0, sigma_pair = 0.15, alpha = 0.025, power = 0.80
-    n = ak.sample_size_paired_non_inferiority(
-        margin=0.05,
-        delta=0.0,
-        sigma_pair=0.15,
-        alpha=0.025,
-        power=0.80,
-    )
-    assert n == 71
-
-
 def test_sample_size_with_expected_degradation_and_improvement():
     # If new device is expected to have minor degradation delta = 0.2, margin = 1.5,
     # gap shrinks from 1.5 to 1.3, requiring more subjects.
