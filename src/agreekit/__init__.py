@@ -26,7 +26,6 @@ from .design import (
 )
 from .detection import DetectionCapability, detection_capability, detection_curve
 from .dominance import CliffsDeltaResult, paired_cliffs_delta
-from .kpi_matrix import KPI_ROWS, HrlKpiSummary, KpiRow, hrl_kpi_summary
 from .report import (
     GateResult,
     KpiResult,
@@ -52,7 +51,6 @@ from .variance_function import (
 )
 
 __all__ = [
-    "KPI_ROWS",
     "AggressorResult",
     "BlandAltman",
     "BreuschPaganResult",
@@ -60,9 +58,7 @@ __all__ = [
     "DetectionCapability",
     "Equivalence",
     "GateResult",
-    "HrlKpiSummary",
     "KpiResult",
-    "KpiRow",
     "LaunchScorecard",
     "ParityMetricResult",
     "Quadrant",
@@ -88,7 +84,6 @@ __all__ = [
     "evaluate_parity_metric",
     "exact_loa_ci",
     "fit_variance_function",
-    "hrl_kpi_summary",
     "launch_readiness_scorecard",
     "loa_margin",
     "methods_text",
