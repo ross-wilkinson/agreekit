@@ -15,11 +15,12 @@ the study achieved, on the same estimands.
 
 ## Install
 
-agreekit isn't on PyPI yet. Install it from GitHub:
-
 ```sh
-pip install git+https://github.com/ross-wilkinson/agreekit
+pip install agreekit
 ```
+
+For the latest unreleased changes, install from GitHub instead:
+`pip install git+https://github.com/ross-wilkinson/agreekit`.
 
 To work on agreekit itself, clone the repository and run
 `pip install -e ".[dev]"`.
