@@ -1,5 +1,5 @@
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
@@ -8,15 +8,36 @@ version = "0.1.0"
 description = "Agreement statistics for measurement-validation studies, with repeated measures handled properly."
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "Ross D. Wilkinson" }]
+keywords = ["agreement", "bland-altman", "method comparison", "validation", "wearables", "repeated measures"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Medical Science Apps.",
+]
 dependencies = ["numpy>=1.24", "scipy>=1.10", "pandas>=2.0"]
+
+[project.urls]
+Homepage = "https://openwearablevalidation.org"
+Source = "https://github.com/ross-wilkinson/agreekit"
+Issues = "https://github.com/ross-wilkinson/agreekit/issues"
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.6", "plotly>=5.0", "nbformat>=5.0"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/agreekit"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/agreekit", "tests", "README.md", "PAPERS.md", "LICENSE", "pyproject.toml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
