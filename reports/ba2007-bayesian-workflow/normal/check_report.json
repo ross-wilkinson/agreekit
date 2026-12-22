@@ -1,0 +1,43 @@
+{
+  "convergence": {
+    "rating": "excellent",
+    "problematic_params": []
+  },
+  "loo": {
+    "rating": "fair",
+    "pareto_k": {
+      "max": 0.5912369251233951,
+      "n_bad": 0,
+      "n_marginal": 1,
+      "n_nonfinite": 0,
+      "ok": true
+    }
+  },
+  "posterior_predictive": {
+    "available": true
+  },
+  "calibration": {
+    "rating": "excellent",
+    "diagnosis": "under-confident (predictions too uncertain)"
+  },
+  "psense": {
+    "rating": "strong sensitivity",
+    "flagged_params": [
+      "sigma_between",
+      "sigma_total",
+      "loa_lower",
+      "loa_upper",
+      "icc"
+    ]
+  },
+  "summary": {
+    "convergence": "All convergence diagnostics passed (R-hat \u2264 1.01, ESS adequate, no divergences).",
+    "loo": "LOO Pareto-k: fair.",
+    "calibration": "Calibration is excellent \u2014 under-confident (predictions too uncertain).",
+    "psense": "Prior sensitivity: strong sensitivity (flagged: sigma_between, sigma_total, loa_lower, loa_upper, icc)."
+  },
+  "next_steps": [
+    "LOO Pareto-k between 0.5 and 0.7 for some observations \u2014 borderline. Identify the points and decide whether they're substantively important; consider a robust likelihood if they reflect a tail-heavy data process.",
+    "Strong prior sensitivity on sigma_between, sigma_total, loa_lower, loa_upper, icc \u2014 either justify the informative prior explicitly with domain knowledge, or widen it and refit. Report both versions if the substantive conclusion changes."
+  ]
+}

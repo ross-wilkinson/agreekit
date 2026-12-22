@@ -1,0 +1,19 @@
+{
+  "variable": "diff",
+  "n_observations": 60,
+  "pit_method": "ppc_pit",
+  "assessment": {
+    "pit_ecdf_inside_bands": true,
+    "coverage_ecdf_inside_bands": true,
+    "well_calibrated": true,
+    "mean_pit_deviation": -0.0,
+    "mean_coverage_deviation": 0.0624,
+    "calibration_diagnosis": "under-confident (predictions too uncertain)"
+  },
+  "plots": {
+    "pit_ecdf": "C:\\repos\\agreekit\\reports\\ba2007-bayesian-workflow\\normal\\pit_ecdf.png",
+    "coverage": "C:\\repos\\agreekit\\reports\\ba2007-bayesian-workflow\\normal\\pit_coverage.png"
+  },
+  "_runner": "native_arviz_stats_0.8_ci_prob_compat",
+  "fallback_reason": "Traceback (most recent call last):\n  File \"C:\\Users\\wilki\\.gemini\\config\\skills\\bayesian-workflow\\scripts\\calibration_check.py\", line 304, in <module>\n    main()\n  File \"C:\\Users\\wilki\\.gemini\\config\\skills\\bayesian-workflow\\scripts\\calibration_check.py\", line 277, in main\n    \"pit_ecdf\": save_pit_plot(\n                ^^^^^^^^^^^^^^\n  File \"C:\\Users\\wilki\\.gemini\\config\\skills\\bayesian-workflow\\scripts\\calibration_check.py\", line 141, in save_pit_plot\n    pc = plot_fn(dt, var_names=var_name, coverage=coverage, envelope_prob=ci_prob)\n         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"C:\\repos\\f1-track-predictor\\.venv\\Lib\\site-packages\\arviz_plots\\plots\\ppc_pit_plot.py\", line 218, in plot_ppc_pit\n    plot_collection = PlotCollection.wrap(\n                      ^^^^^^^^^^^^^^^^^^^^\n  File \"C:\\repos\\f1-track-predictor\\.venv\\Lib\\site-packages\\arviz_plots\\plot_collection.py\", line 861, in wrap\n    return cls(data, viz_dt, backend=backend, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"C:\\repos\\f1-track-predictor\\.venv\\Lib\\site-packages\\arviz_plots\\plot_collection.py\", line 267, in __init__\n    self._aes_dt = self.generate_aes_dt(aes, data, **kwargs)\n                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"C:\\repos\\f1-track-predictor\\.venv\\Lib\\site-packages\\arviz_plots\\plot_collection.py\", line 521, in generate_aes_dt\n    raise ValueError(\nValueError: Keyword arguments ['envelope_prob'] have been passed as **kwargs but have no active aesthetic mapped to them. Keyword arguments must define values to use in their respective aesthetic mapping."
+}
