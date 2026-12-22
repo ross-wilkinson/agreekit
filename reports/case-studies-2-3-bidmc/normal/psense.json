@@ -1,0 +1,37 @@
+{
+  "bias": {
+    "prior": 0.016,
+    "likelihood": 0.02,
+    "diagnosis": "low sensitivity"
+  },
+  "sigma_between": {
+    "prior": 0.673,
+    "likelihood": 0.133,
+    "diagnosis": "potential prior-data conflict"
+  },
+  "sigma_within": {
+    "prior": 0.018,
+    "likelihood": 0.191,
+    "diagnosis": "low sensitivity"
+  },
+  "sigma_total": {
+    "prior": 0.464,
+    "likelihood": 0.04,
+    "diagnosis": "potential strong prior / weak likelihood"
+  },
+  "loa_lower": {
+    "prior": 0.264,
+    "likelihood": 0.038,
+    "diagnosis": "potential strong prior / weak likelihood"
+  },
+  "loa_upper": {
+    "prior": 0.273,
+    "likelihood": 0.02,
+    "diagnosis": "potential strong prior / weak likelihood"
+  },
+  "icc": {
+    "prior": 0.714,
+    "likelihood": 0.161,
+    "diagnosis": "potential prior-data conflict"
+  }
+}

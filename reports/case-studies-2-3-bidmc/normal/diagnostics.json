@@ -1,0 +1,76 @@
+{
+  "convergence": {
+    "rhat": {
+      "max": 1.0,
+      "ok": true,
+      "problematic_params": []
+    },
+    "ess_bulk": {
+      "min": 1077,
+      "threshold": 400,
+      "ok": true,
+      "problematic_params": []
+    },
+    "ess_tail": {
+      "min": 2227,
+      "threshold": 400,
+      "ok": true,
+      "problematic_params": []
+    },
+    "divergences": {
+      "count": 0,
+      "pct": 0.0,
+      "ok": true
+    },
+    "treedepth": {
+      "ok": true,
+      "n_max": 0,
+      "max_observed": null,
+      "pct": 0.0
+    },
+    "bfmi": {
+      "ok": true,
+      "values": [
+        0.7379,
+        0.7256,
+        0.7233,
+        0.6506
+      ],
+      "failed_chains": []
+    },
+    "n_chains": 4,
+    "n_draws": 1500,
+    "method": "manual_fallback_schema_compat",
+    "fallback_reason": "WARNING (pytensor.configdefaults): g++ not available, if using conda: `conda install gxx`\nTraceback (most recent call last):\n  File \"C:\\Users\\wilki\\.gemini\\config\\skills\\bayesian-workflow\\scripts\\diagnose_model.py\", line 339, in <module>\n    main()\n  File \"C:\\Users\\wilki\\.gemini\\config\\skills\\bayesian-workflow\\scripts\\diagnose_model.py\", line 327, in main\n    report = generate_report(idata)\n             ^^^^^^^^^^^^^^^^^^^^^^\n  File \"C:\\Users\\wilki\\.gemini\\config\\skills\\bayesian-workflow\\scripts\\diagnose_model.py\", line 273, in generate_report\n    \"convergence\": check_convergence(idata),\n                   ^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"C:\\Users\\wilki\\.gemini\\config\\skills\\bayesian-workflow\\scripts\\diagnose_model.py\", line 129, in check_convergence\n    num_chains = idata.chains.size\n                 ^^^^^^^^^^^^\nAttributeError: 'InferenceData' object has no attribute 'chains'",
+    "all_ok": true
+  },
+  "loo": {
+    "elpd": -4590.845449548355,
+    "se": 137.15954797984952,
+    "p_loo": 65.3955454638035,
+    "pareto_k": {
+      "max": 0.8576723813102872,
+      "n_bad": 3,
+      "n_marginal": 2,
+      "n_nonfinite": 0,
+      "ok": false
+    },
+    "computed": true
+  },
+  "posterior_predictive": {
+    "available": true,
+    "variables": [
+      "diff"
+    ],
+    "observed_variables": [
+      "diff"
+    ]
+  },
+  "overall": {
+    "ok": false,
+    "issues": [
+      "3 observation(s) with Pareto k > 0.7"
+    ],
+    "recommendation": "Address the following issues before interpreting results: 3 observation(s) with Pareto k > 0.7"
+  }
+}

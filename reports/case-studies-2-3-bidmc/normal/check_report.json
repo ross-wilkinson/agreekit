@@ -1,0 +1,44 @@
+{
+  "convergence": {
+    "rating": "excellent",
+    "problematic_params": []
+  },
+  "loo": {
+    "rating": "poor",
+    "pareto_k": {
+      "max": 0.8576723813102872,
+      "n_bad": 3,
+      "n_marginal": 2,
+      "n_nonfinite": 0,
+      "ok": false
+    }
+  },
+  "posterior_predictive": {
+    "available": true
+  },
+  "calibration": {
+    "rating": "poor",
+    "diagnosis": "under-confident (predictions too uncertain)"
+  },
+  "psense": {
+    "rating": "strong sensitivity",
+    "flagged_params": [
+      "sigma_between",
+      "sigma_total",
+      "loa_lower",
+      "loa_upper",
+      "icc"
+    ]
+  },
+  "summary": {
+    "convergence": "All convergence diagnostics passed (R-hat \u2264 1.01, ESS adequate, no divergences).",
+    "loo": "LOO Pareto-k: poor.",
+    "calibration": "Calibration is poor \u2014 under-confident (predictions too uncertain).",
+    "psense": "Prior sensitivity: strong sensitivity (flagged: sigma_between, sigma_total, loa_lower, loa_upper, icc)."
+  },
+  "next_steps": [
+    "Calibration is under-confident \u2014 predictions are too uncertain. Tighten priors that are dominating the likelihood, or check whether the model is overcomplicated for the data.",
+    "LOO Pareto-k > 0.7 for some observations \u2014 these points are highly influential. Inspect them (often outliers or high-leverage), consider a more robust likelihood (StudentT), or refit excluding them to test sensitivity. Use az.loo(idata, pointwise=True) and az.plot_khat(loo).",
+    "Strong prior sensitivity on sigma_between, sigma_total, loa_lower, loa_upper, icc \u2014 either justify the informative prior explicitly with domain knowledge, or widen it and refit. Report both versions if the substantive conclusion changes."
+  ]
+}

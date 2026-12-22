@@ -8,6 +8,7 @@ dist/
 
 # Copies of source papers and downloaded data: kept locally, never tracked.
 raw/
+data/public/
 
 # Internal working notes: kept locally, not published
 AGENTS.md

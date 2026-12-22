@@ -1,0 +1,57 @@
+{
+  "bias": {
+    "prior": 0.022,
+    "likelihood": 0.086,
+    "diagnosis": "low sensitivity"
+  },
+  "sigma_between": {
+    "prior": 0.511,
+    "likelihood": 0.504,
+    "diagnosis": "potential prior-data conflict"
+  },
+  "log_sigma_a": {
+    "prior": 0.035,
+    "likelihood": 0.239,
+    "diagnosis": "low sensitivity"
+  },
+  "log_sigma_b": {
+    "prior": 0.024,
+    "likelihood": 0.09,
+    "diagnosis": "low sensitivity"
+  },
+  "sigma_within_0": {
+    "prior": 0.033,
+    "likelihood": 0.251,
+    "diagnosis": "low sensitivity"
+  },
+  "sigma_total_0": {
+    "prior": 0.336,
+    "likelihood": 0.135,
+    "diagnosis": "potential prior-data conflict"
+  },
+  "loa_lower_0": {
+    "prior": 0.239,
+    "likelihood": 0.14,
+    "diagnosis": "potential prior-data conflict"
+  },
+  "loa_upper_0": {
+    "prior": 0.24,
+    "likelihood": 0.063,
+    "diagnosis": "potential prior-data conflict"
+  },
+  "icc_0": {
+    "prior": 0.528,
+    "likelihood": 0.572,
+    "diagnosis": "potential prior-data conflict"
+  },
+  "scale_ratio_neg1_to_pos1": {
+    "prior": 0.021,
+    "likelihood": 0.08,
+    "diagnosis": "low sensitivity"
+  },
+  "nu": {
+    "prior": 0.025,
+    "likelihood": 0.174,
+    "diagnosis": "low sensitivity"
+  }
+}
