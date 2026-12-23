@@ -39,6 +39,8 @@ Hawkins DM. Diagnostics for conformity of paired quantitative measurements.
 
 from __future__ import annotations
 
+import math
+import warnings
 from dataclasses import dataclass
 from typing import Literal, get_args
 
@@ -206,8 +208,12 @@ class VarianceFunctionFit:
         return _evaluate(self.model, self.params, np.asarray(u, dtype=float), self.exponent)
 
     def predict_sd(self, u: ArrayLike) -> np.ndarray:
-        """Predicted SD ``f(U)^(1/2)``."""
-        return np.sqrt(self.predict(u))
+        """Predicted SD ``f(U)^(1/2)``; returns ``NaN`` where ``f(U)`` is negative or non-finite."""
+        var = self.predict(u)
+        valid = np.isfinite(var) & (var >= 0.0)
+        out = np.full(var.shape, np.nan, dtype=float)
+        np.sqrt(var, out=out, where=valid)
+        return out
 
     def gradient(self, u: ArrayLike) -> np.ndarray:
         return _gradient(self.model, self.params, np.asarray(u, dtype=float), self.exponent)
@@ -220,7 +226,14 @@ class VarianceFunctionFit:
 
     def sd_uncertainty(self, u: ArrayLike) -> np.ndarray:
         """``delta f(U)^(1/2) = delta f(U) / (2 f(U)^(1/2))`` (delta method, SD scale)."""
-        return self.ci_halfwidth(u) / (2.0 * self.predict_sd(u))
+        sd = self.predict_sd(u)
+        hw = self.ci_halfwidth(u)
+        out = np.full(sd.shape, np.nan, dtype=float)
+        pos = np.isfinite(sd) & (sd > 0.0) & np.isfinite(hw)
+        np.divide(hw, 2.0 * sd, out=out, where=pos)
+        zero_exact = np.isfinite(sd) & (sd == 0.0) & np.isfinite(hw) & (hw == 0.0)
+        out[zero_exact] = 0.0
+        return out
 
 
 def fit_variance_function(
@@ -256,8 +269,18 @@ def fit_variance_function(
     """
     if model not in _MODELS:
         raise ValueError(f"model must be one of {_MODELS}, got {model!r}")
+    if not (0.0 < confidence < 1.0):
+        raise ValueError("confidence must be between 0 and 1")
+    if exponent is not None and not (math.isfinite(exponent) and exponent > 0.0):
+        raise ValueError("exponent must be finite and positive")
+    if isinstance(max_iter, bool) or not isinstance(max_iter, (int, np.integer)) or max_iter < 1:
+        raise ValueError("max_iter must be at least 1")
+    if not (math.isfinite(tol) and tol > 0.0):
+        raise ValueError("tol must be finite and positive")
     d = np.asarray(diff, dtype=float)
     uu = np.asarray(u, dtype=float)
+    if d.ndim != 1:
+        raise ValueError("diff and u must be 1-dimensional")
     if d.shape != uu.shape:
         raise ValueError("diff and u must have the same shape")
     keep = np.isfinite(d) & np.isfinite(uu)
@@ -273,6 +296,8 @@ def fit_variance_function(
 
     if model in _EXPONENT_MODELS and exponent is None:
         grid = np.asarray(_DEFAULT_J_GRID if exponent_grid is None else exponent_grid, float)
+        if grid.size == 0 or not np.all(np.isfinite(grid) & (grid > 0.0)):
+            raise ValueError("exponent_grid must contain finite positive values")
         best: tuple[float, np.ndarray, float, int, bool] | None = None
         for j in grid:
             theta, obj, it, conv = _irls(model, uu, y, float(j), max_iter, tol)
@@ -338,6 +363,8 @@ def breusch_pagan_test(
     """
     d = np.asarray(diff, dtype=float)
     uu = np.asarray(u, dtype=float)
+    if d.ndim != 1:
+        raise ValueError("diff and u must be 1-dimensional")
     if d.shape != uu.shape:
         raise ValueError("diff and u must have the same shape")
     if variance is None:
@@ -461,10 +488,22 @@ def sadler_bland_altman(
     """
     x = np.asarray(reference, dtype=float)
     y = np.asarray(test, dtype=float)
+    if x.ndim != 1:
+        raise ValueError("reference and test must be 1-dimensional")
     if x.shape != y.shape:
         raise ValueError("reference and test must have the same shape")
     if u_axis not in ("reference", "mean"):
         raise ValueError("u_axis must be 'reference' or 'mean'")
+    if not (math.isfinite(k) and k >= 0.0):
+        raise ValueError("k must be finite and non-negative")
+    if not (0.0 < confidence < 1.0):
+        raise ValueError("confidence must be between 0 and 1")
+    if u_grid is None and (
+        isinstance(n_grid, bool) or not isinstance(n_grid, (int, np.integer)) or n_grid < 1
+    ):
+        raise ValueError("n_grid must be at least 1")
+    if u_floor is not None and not math.isfinite(u_floor):
+        raise ValueError("u_floor must be finite")
     keep = np.isfinite(x) & np.isfinite(y)
     if subject is not None:
         sub_all = np.asarray(subject)
@@ -500,8 +539,25 @@ def sadler_bland_altman(
         if u_grid is None
         else np.asarray(u_grid, dtype=float)
     )
+    var_g = fit.predict(grid)
+    invalid_var = ~np.isfinite(var_g) | (var_g < 0.0)
     sd_g = fit.predict_sd(grid)
     dsd_g = fit.sd_uncertainty(grid)
+    if np.any(invalid_var):
+        finite_neg = var_g[np.isfinite(var_g) & (var_g < 0.0)]
+        detail = (
+            f"min f(U) = {float(finite_neg.min()):.4g}"
+            if finite_neg.size > 0
+            else "non-finite f(U)"
+        )
+        warnings.warn(
+            f"Predicted variance f(U) is negative or undefined ({detail}) at "
+            f"{int(np.sum(invalid_var))} of {grid.size} u_grid point(s); setting SD, bias, "
+            "and LoA to NaN there instead of clamping to zero. Restrict u_grid to the "
+            "positive-variance domain or consider a log-scale variance model (agreekit[bayes]).",
+            UserWarning,
+            stacklevel=2,
+        )
     bias_g = bias_z * sd_g
     delta_r = np.sqrt((delta_b * sd_g) ** 2 + (bias_z * dsd_g) ** 2)
     z_lo = bias_z - k * sd_z
@@ -512,7 +568,17 @@ def sadler_bland_altman(
     half_hi = np.sqrt((np.sqrt(3.0) * delta_b * sd_g) ** 2 + (z_hi * dsd_g) ** 2)
 
     floor = float(u.min()) if u_floor is None else float(u_floor)
-    excl = floor + CENSORING_SD_MULTIPLIER * float(np.sqrt(fit.predict(np.array([floor]))[0]))
+    var_floor = float(fit.predict(np.array([floor]))[0])
+    if not math.isfinite(var_floor) or var_floor < 0.0:
+        warnings.warn(
+            f"Predicted variance f(U_floor) = {var_floor:.4g} at u_floor = {floor:g} is "
+            "negative or undefined; setting censoring_exclusion_threshold to NaN.",
+            UserWarning,
+            stacklevel=2,
+        )
+        excl = float("nan")
+    else:
+        excl = floor + CENSORING_SD_MULTIPLIER * math.sqrt(var_floor)
     slope, slope_ci, slope_p = _ols_slope(d, u, confidence)
 
     return SadlerBlandAltman(

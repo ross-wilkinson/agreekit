@@ -50,7 +50,7 @@ def exact_loa_ci(
     of freedom and non-centrality -/+ k*sqrt(n), which inverts to an interval
     that is asymmetric about the estimated limit: wider on the outside.
     """
-    if n < 2:
+    if isinstance(n, bool) or not isinstance(n, (int, np.integer)) or n < 2:
         raise ValueError("n must be at least 2")
     if not math.isfinite(bias):
         raise ValueError("bias must be finite")
@@ -218,7 +218,7 @@ def bayesian_assurance(
     Under a conjugate Normal prior on theta ~ N(prior_mean, prior_variance) and
     marginal Student-t likelihood with degrees of freedom df = n_subjects - 1.
     """
-    if math.isnan(margin) or margin <= 0:
+    if not math.isfinite(margin) or margin <= 0:
         raise ValueError("margin must be positive")
     if not math.isfinite(prior_mean):
         raise ValueError("prior_mean must be finite")
@@ -286,7 +286,7 @@ def predecessor_power_prior(
     2. FDA Sample Size Cap: Borrowed effective sample size cannot exceed current trial size:
        effective_borrowed = min(alpha_0 * n_predecessor, n_current_subjects).
     """
-    if n_current_subjects < 1:
+    if isinstance(n_current_subjects, bool) or not math.isfinite(n_current_subjects) or n_current_subjects < 1:
         raise ValueError("n_current_subjects must be at least 1")
     if not (0.0 <= alpha_0 <= 1.0):
         raise ValueError("alpha_0 must be in [0, 1]")

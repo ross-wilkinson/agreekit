@@ -18,8 +18,10 @@ Z_95 = 1.959963984540054
 
 def bias_margin(n: float, confidence: float = 0.95) -> float:
     """Margin of error around the bias."""
-    if n < 2:
-        return float("nan")
+    if isinstance(n, bool) or not math.isfinite(n) or n < 2:
+        raise ValueError("n must be finite and at least 2")
+    if not (math.isfinite(confidence) and 0.0 < confidence < 1.0):
+        raise ValueError("confidence must be between 0 and 1")
     return float(stats.t.ppf(0.5 + confidence / 2, n - 1)) / math.sqrt(n)
 
 
@@ -29,8 +31,12 @@ def loa_margin(n: float, confidence: float = 0.95, k: float = Z_95) -> float:
     Var(bias +/- k*s) = 1/n + k^2 / (2(n-1)), the Bland & Altman (1999)
     approximation.
     """
-    if n < 2:
-        return float("nan")
+    if isinstance(n, bool) or not math.isfinite(n) or n < 2:
+        raise ValueError("n must be finite and at least 2")
+    if not (math.isfinite(confidence) and 0.0 < confidence < 1.0):
+        raise ValueError("confidence must be between 0 and 1")
+    if not (math.isfinite(k) and k >= 0.0):
+        raise ValueError("k must be finite and non-negative")
     variance = 1 / n + k * k / (2 * (n - 1))
     return float(stats.t.ppf(0.5 + confidence / 2, n - 1)) * math.sqrt(variance)
 
@@ -79,14 +85,14 @@ def sample_size_paired_non_inferiority(
     if sigma_pair is not None:
         if not math.isfinite(sigma_pair) or sigma_pair <= 0:
             raise ValueError("sigma_pair must be positive")
-        var_pair = sigma_pair**2
+        ratio = sigma_pair / gap
     elif sigma is not None:
         if not math.isfinite(sigma) or sigma <= 0:
             raise ValueError("sigma must be positive")
         if not (-1.0 <= rho < 1.0):
             raise ValueError("rho must be in [-1, 1)")
-        var_pair = 2.0 * (sigma**2) * (1.0 - rho)
-        if var_pair <= 0:
+        ratio = math.sqrt(2.0 * (1.0 - rho)) * (sigma / gap)
+        if ratio <= 0:
             raise ValueError("paired variance must be positive")
     else:
         raise ValueError("either sigma or sigma_pair must be provided")
@@ -95,7 +101,12 @@ def sample_size_paired_non_inferiority(
     z_beta = float(stats.norm.ppf(power))
     if z_alpha + z_beta <= 0:
         raise ValueError("power must exceed alpha for a non-inferiority sample size")
-    n = ((z_alpha + z_beta) ** 2 * var_pair) / (gap**2)
+    try:
+        n = ((z_alpha + z_beta) * ratio) ** 2
+    except OverflowError as exc:
+        raise ValueError("sample size overflowed floating-point range") from exc
+    if not math.isfinite(n):
+        raise ValueError("sample size overflowed floating-point range")
     return max(2, math.ceil(n))
 
 
@@ -107,7 +118,7 @@ def sample_size_for_attrition(
 
     N_enrolled = ceil(N_analyzable / prod(1 - d_i))
     """
-    if n_analyzable < 1:
+    if isinstance(n_analyzable, bool) or not math.isfinite(n_analyzable) or n_analyzable < 1:
         raise ValueError("n_analyzable must be at least 1")
     if isinstance(dropout_rates, (int, float)):
         rates = [float(dropout_rates)]

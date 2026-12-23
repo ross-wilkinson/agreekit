@@ -15,6 +15,7 @@ from collections.abc import Sequence
 import numpy as np
 import pandas as pd
 
+from .bootstrap import _warn_small_n_bootstrap
 from .report import split_by
 from .variance import codes_for
 
@@ -83,6 +84,7 @@ def _one_group(device, reference, subject, labels, average, confidence, n_boot, 
     column = np.array([position[v] for v in device])
     codes = codes_for(subject, row.size)
     n_subjects = int(codes.max()) + 1
+    _warn_small_n_bootstrap(n_subjects, stacklevel=5)
 
     per_subject = np.zeros((n_subjects, k, k))
     np.add.at(per_subject, (codes, row, column), 1)
@@ -143,8 +145,20 @@ def classification_table(
     """
     if average not in ("pooled", "subject"):
         raise ValueError('average must be "pooled" or "subject"')
+    if not (0.0 < confidence < 1.0):
+        raise ValueError("confidence must be between 0 and 1")
+    if isinstance(n_boot, bool) or not isinstance(n_boot, (int, np.integer)) or n_boot < 1:
+        raise ValueError("n_boot must be at least 1")
+    if (
+        isinstance(min_subjects, bool)
+        or not isinstance(min_subjects, (int, np.integer))
+        or min_subjects < 1
+    ):
+        raise ValueError("min_subjects must be at least 1")
     data = data.dropna(subset=[device, reference])
     labels = list(labels) if labels is not None else _all_labels(data, device, reference)
+    if not labels:
+        raise ValueError("labels cannot be empty")
     unknown = set(pd.unique(pd.concat([data[device], data[reference]]))) - set(labels)
     if unknown:
         raise ValueError(f"{len(unknown)} value(s) in the data are not in `labels`")

@@ -53,6 +53,10 @@ def codes_for(subject, n_obs: int) -> np.ndarray:
         raise ValueError("subject must have the same length as the data")
     if np.issubdtype(arr.dtype, np.floating) and np.isnan(arr).any():
         raise ValueError("subject contains missing values; drop them before calling")
+    if (
+        np.issubdtype(arr.dtype, np.datetime64) or np.issubdtype(arr.dtype, np.timedelta64)
+    ) and np.isnat(arr).any():
+        raise ValueError("subject contains missing values; drop them before calling")
     if arr.dtype == object and any(
         v is None or (isinstance(v, float) and math.isnan(v)) for v in arr
     ):
@@ -82,6 +86,8 @@ def variance_components(diff: np.ndarray, codes: np.ndarray) -> VarianceComponen
     n_obs = diff.size
     if n_obs == 0:
         raise ValueError("diff cannot be empty")
+    if not np.all(np.isfinite(diff)):
+        raise ValueError("diff contains missing or non-finite values; drop them before calling")
     if codes.size != n_obs:
         raise ValueError("codes must have the same length as diff")
     if not np.issubdtype(codes.dtype, np.integer):

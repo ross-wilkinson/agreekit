@@ -13,7 +13,7 @@ import pandas as pd
 from scipy import stats
 
 from .agreement import bayesian_assurance, bland_altman
-from .bootstrap import cluster_bootstrap
+from .bootstrap import _SMALL_N_WARN_COLLECTOR, _warn_small_n_bootstrap, cluster_bootstrap
 from .design import Z_95
 from .dominance import paired_cliffs_delta
 from .variance import codes_for, variance_components
@@ -38,16 +38,44 @@ def error_metrics(
     `within_pct` gives tolerances as a percentage of the reference value. Those
     and `mape` need `reference`.
     """
+    diff = np.asarray(diff, dtype=float)
+    if diff.ndim != 1:
+        raise ValueError("diff must be 1-dimensional")
+    if diff.size == 0:
+        raise ValueError("diff cannot be empty")
+    if not np.all(np.isfinite(diff)):
+        raise ValueError("diff contains missing or non-finite values; drop them before calling")
+    pcts = tuple(percentiles)
+    for p in pcts:
+        if not (math.isfinite(p) and 0.0 <= p <= 1.0):
+            raise ValueError("percentiles must be finite values in [0, 1]")
+    for tolerance in within:
+        if not (math.isfinite(tolerance) and tolerance >= 0.0):
+            raise ValueError("within tolerances must be finite and non-negative")
     absolute = np.abs(diff)
     out = {"rmse": math.sqrt(float(np.mean(diff**2))), "mae": float(absolute.mean())}
-    for p, value in zip(percentiles, np.quantile(absolute, percentiles) if percentiles else ()):
+    for p, value in zip(pcts, np.quantile(absolute, pcts) if pcts else ()):
         out[percentile_label(p)] = float(value)
     for tolerance in within:
         out[f"within_{tolerance:g}"] = float(np.mean(absolute <= tolerance))
     if mape or within_pct:
         if reference is None:
             raise ValueError("mape and within_pct need the reference values")
-        relative = 100 * absolute / np.abs(reference)
+        ref = np.asarray(reference, dtype=float)
+        if ref.shape != diff.shape:
+            raise ValueError("reference must have the same shape as diff")
+        if not np.all(np.isfinite(ref)):
+            raise ValueError(
+                "reference contains missing or non-finite values; drop them before calling"
+            )
+        if np.any(ref == 0.0):
+            raise ValueError(
+                "reference contains zero values; mape and within_pct are undefined when reference == 0"
+            )
+        for tolerance in within_pct:
+            if not (math.isfinite(tolerance) and tolerance >= 0.0):
+                raise ValueError("within_pct tolerances must be finite and non-negative")
+        relative = 100 * absolute / np.abs(ref)
         if mape:
             out["mape"] = float(relative.mean())
         for tolerance in within_pct:
@@ -174,7 +202,27 @@ def agreement_table(
         diff = frame[device].to_numpy(dtype=float) - reference_values
         return _one_group(diff, reference_values, ids, metric_options, k, confidence, n_boot, seed)
 
-    return split_by(data, by, subject, min_subjects, analyse)
+    collector: list[int] = []
+    token = _SMALL_N_WARN_COLLECTOR.set(collector)
+    try:
+        table = split_by(data, by, subject, min_subjects, analyse)
+    finally:
+        _SMALL_N_WARN_COLLECTOR.reset(token)
+    if collector:
+        unique_ns = sorted(set(collector))
+        if len(unique_ns) == 1:
+            _warn_small_n_bootstrap(unique_ns[0], stacklevel=3)
+        else:
+            warnings.warn(
+                f"Percentile cluster bootstrap with N = {unique_ns[0]}-{unique_ns[-1]} subjects "
+                "(< 30) across multiple subgroups substantially undercovers variance components "
+                "and LoA on the optimistic/outer side (73-86% empirical coverage at N = 8-20 in "
+                "Case Study 1). Consider agreekit[bayes] (fit_bayesian_bland_altman) or Carkeet "
+                "exact_loa_ci where applicable.",
+                UserWarning,
+                stacklevel=2,
+            )
+    return table
 
 
 def methods_text(
@@ -396,6 +444,15 @@ def evaluate_kpi(
     unit: str = "",
 ) -> KpiResult:
     """Evaluates an absolute KPI threshold against value (or CI bounds if require_ci_pass=True)."""
+    if not math.isfinite(value):
+        raise ValueError("value must be finite")
+    if not math.isfinite(threshold):
+        raise ValueError("threshold must be finite")
+    if ci is not None:
+        if len(ci) != 2 or not (math.isfinite(ci[0]) and math.isfinite(ci[1])):
+            raise ValueError("ci bounds must be finite")
+        if ci[0] > ci[1]:
+            raise ValueError("ci lower bound must not exceed upper bound")
     target = (
         value
         if (ci is None or not require_ci_pass)
@@ -459,10 +516,16 @@ def evaluate_parity_metric(
         raise ValueError("diff contains non-finite values; drop them before calling")
     if subject is not None and np.asarray(subject).size != diff.size:
         raise ValueError("subject must have the same length as diff")
-    if math.isnan(margin) or margin <= 0:
+    if not math.isfinite(margin) or margin <= 0:
         raise ValueError("margin must be positive")
-    if tie_margin < 0:
+    if not math.isfinite(tie_margin) or tie_margin < 0:
         raise ValueError("tie_margin must be non-negative")
+    if not (0.0 < confidence < 1.0):
+        raise ValueError("confidence must be between 0 and 1")
+    if not (math.isfinite(assurance_threshold) and 0.0 <= assurance_threshold <= 1.0):
+        raise ValueError("assurance_threshold must be finite and in [0, 1]")
+    if not (math.isfinite(cliffs_delta_threshold) and -1.0 <= cliffs_delta_threshold <= 1.0):
+        raise ValueError("cliffs_delta_threshold must be finite and in [-1, 1]")
 
     codes = codes_for(subject, diff.size)
     vc = variance_components(diff, codes)

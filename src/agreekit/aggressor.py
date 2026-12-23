@@ -35,7 +35,7 @@ class AggressorResult:
     suppression_efficiency: float
     """Proportion of noise suppressed upstream: n_suppressed / n_total."""
     false_alarm_rate: float
-    """False alarm rate on gated windows: n_false_alarms / n_gated."""
+    """False alarm rate on gated windows: n_false_alarms / n_gated, or NaN when n_gated == 0."""
     total_false_alarm_rate: float
     upper_bound: float
     """One-sided Clopper-Pearson upper confidence limit on gated false alarm probability."""
@@ -130,6 +130,8 @@ def aggressor_metrics(
         n_gated = n_total - n_suppressed
     else:
         assert n_gated is not None and n_suppressed is not None
+        if not (0 <= n_gated <= n_total) or not (0 <= n_suppressed <= n_total):
+            raise ValueError("n_gated and n_suppressed must be between 0 and n_total")
         if n_gated + n_suppressed != n_total:
             raise ValueError("n_gated + n_suppressed must equal n_total")
 
@@ -138,7 +140,7 @@ def aggressor_metrics(
 
     gating_yield = float(n_gated) / n_total
     suppression_efficiency = float(n_suppressed) / n_total
-    false_alarm_rate = float(n_false_alarms) / n_gated if n_gated > 0 else 0.0
+    false_alarm_rate = float(n_false_alarms) / n_gated if n_gated > 0 else float("nan")
     total_false_alarm_rate = float(n_false_alarms) / n_total
 
     # Upper bound evaluated on gated opportunities (if n_gated > 0)
@@ -163,6 +165,21 @@ def aggressor_metrics(
     )
 
 
+def _has_missing_bool_flag(arr: np.ndarray) -> bool:
+    if np.issubdtype(arr.dtype, np.floating) and np.isnan(arr).any():
+        return True
+    if arr.dtype == object:
+        for v in arr:
+            if v is None or (isinstance(v, float) and math.isnan(v)):
+                return True
+            try:
+                if bool(v) not in (True, False):
+                    return True
+            except TypeError:
+                return True
+    return False
+
+
 def evaluate_aggressor(
     passed_gate: Sequence[bool] | np.ndarray,
     false_alarm: Sequence[bool] | np.ndarray,
@@ -172,9 +189,7 @@ def evaluate_aggressor(
     """Evaluates aggressor stream metrics from boolean condition masks."""
     gate_raw = np.asarray(passed_gate).ravel()
     alarm_raw = np.asarray(false_alarm).ravel()
-    if (np.issubdtype(gate_raw.dtype, np.floating) and np.isnan(gate_raw).any()) or (
-        np.issubdtype(alarm_raw.dtype, np.floating) and np.isnan(alarm_raw).any()
-    ):
+    if _has_missing_bool_flag(gate_raw) or _has_missing_bool_flag(alarm_raw):
         raise ValueError("passed_gate and false_alarm cannot contain missing values")
     gate_arr = gate_raw.astype(bool)
     alarm_arr = alarm_raw.astype(bool)

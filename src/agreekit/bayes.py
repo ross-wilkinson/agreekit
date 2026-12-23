@@ -114,10 +114,13 @@ def _validate_inputs(
     """Validate paired differences, subject labels, and model configuration."""
     if family not in VALID_FAMILIES:
         raise ValueError(f"family must be one of {VALID_FAMILIES!r}, got {family!r}")
-    if not math.isfinite(k) or k <= 0:
+    if isinstance(k, bool) or not math.isfinite(k) or k <= 0:
         raise ValueError("k must be a finite positive number")
 
-    diff = np.asarray(diffs, dtype=float).ravel()
+    diff_raw = np.asarray(diffs, dtype=float)
+    if diff_raw.ndim != 1:
+        raise ValueError("diffs must be 1-dimensional")
+    diff = diff_raw
     if diff.size == 0:
         raise ValueError("diffs cannot be empty")
     if np.isnan(diff).any():
@@ -128,7 +131,9 @@ def _validate_inputs(
     if subjects is None:
         subject_arr = np.arange(diff.size)
     else:
-        subject_arr = np.asarray(subjects).ravel()
+        subject_arr = np.asarray(subjects)
+        if subject_arr.ndim != 1:
+            raise ValueError("subjects must be 1-dimensional")
         if subject_arr.size != diff.size:
             raise ValueError("subjects must have the same length as diffs")
 
@@ -146,11 +151,40 @@ def _validate_inputs(
     if prior_scale is None:
         scale = float(np.std(diff, ddof=1))
     else:
+        if isinstance(prior_scale, bool):
+            raise ValueError("prior_scale (or empirical SD of diffs) must be finite and positive")
         scale = float(prior_scale)
     if not math.isfinite(scale) or scale <= 0:
         raise ValueError("prior_scale (or empirical SD of diffs) must be finite and positive")
 
     return diff, codes.astype(int), unique_labels, scale
+
+
+def _validate_sampler_args(
+    *,
+    draws: int,
+    tune: int,
+    target_accept: float,
+    prior_draws: int,
+    include_prior_predictive: bool,
+) -> None:
+    """Validate MCMC sampler hyperparameters before compilation or sampling."""
+    if isinstance(draws, bool) or not isinstance(draws, (int, np.integer)) or draws < 1:
+        raise ValueError("draws must be an integer >= 1")
+    if isinstance(tune, bool) or not isinstance(tune, (int, np.integer)) or tune < 0:
+        raise ValueError("tune must be an integer >= 0")
+    if (
+        isinstance(target_accept, bool)
+        or not isinstance(target_accept, (int, float, np.integer, np.floating))
+        or not (math.isfinite(target_accept) and 0.0 < float(target_accept) < 1.0)
+    ):
+        raise ValueError("target_accept must be a finite number strictly between 0 and 1")
+    if include_prior_predictive and (
+        isinstance(prior_draws, bool)
+        or not isinstance(prior_draws, (int, np.integer))
+        or prior_draws < 1
+    ):
+        raise ValueError("prior_draws must be an integer >= 1")
 
 
 def build_bayesian_bland_altman_model(
@@ -315,6 +349,13 @@ def fit_bayesian_bland_altman(
     return_model:
         When ``True``, return ``(idata, model)`` instead of ``idata``.
     """
+    _validate_sampler_args(
+        draws=draws,
+        tune=tune,
+        target_accept=target_accept,
+        prior_draws=prior_draws,
+        include_prior_predictive=include_prior_predictive,
+    )
     pm, _ = _require_bayes()
     _require_nutpie()
 
@@ -442,9 +483,13 @@ def summarize_bayesian_ba(
     Student-t degrees of freedom ``nu`` and the implied marginal within-subject
     SD ``sigma_within * sqrt(nu / (nu - 2))`` across draws with ``nu > 2``.
     """
-    _, az = _require_bayes()
-    if not (0.0 < hdi_prob < 1.0):
+    if not (math.isfinite(hdi_prob) and 0.0 < hdi_prob < 1.0):
         raise ValueError("hdi_prob must lie strictly between 0 and 1")
+    if family is not None and family not in VALID_FAMILIES:
+        raise ValueError(f"family must be one of {VALID_FAMILIES!r}, got {family!r}")
+    if k is not None and (isinstance(k, bool) or not math.isfinite(k) or k <= 0):
+        raise ValueError("k must be a finite positive number")
+    _, az = _require_bayes()
 
     posterior = idata.posterior
     var_names = [name for name in SUMMARY_VARS if name in posterior.data_vars]
@@ -488,7 +533,7 @@ def summarize_bayesian_ba(
             lo, hi = _hdi_bounds(az, marginal, hdi_prob)
             sigma_within_marginal = ParameterSummary(
                 mean=float(np.mean(marginal)),
-                sd=float(np.std(marginal, ddof=1)),
+                sd=float(np.std(marginal, ddof=1)) if marginal.size > 1 else float("nan"),
                 median=float(np.median(marginal)),
                 hdi_low=lo,
                 hdi_high=hi,

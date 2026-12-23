@@ -97,17 +97,25 @@ def detection_capability(
     x_max
         Upper search bound for ``x_D``. Defaults to an expanding bracket.
     """
+    if not math.isfinite(z_0):
+        raise ValueError("z_0 must be finite")
+    if mu_0 is not None and not math.isfinite(mu_0):
+        raise ValueError("mu_0 must be finite")
     if not (math.isfinite(slope) and slope > 0):
         raise ValueError("slope must be positive")
     if not (0 < alpha < 1 and 0 < beta < 1):
         raise ValueError("alpha and beta must lie in (0, 1)")
-    if m < 1:
+    if alpha + beta >= 1.0:
+        raise ValueError("alpha + beta must be less than 1")
+    if isinstance(m, bool) or not math.isfinite(m) or m < 1:
         raise ValueError("m must be >= 1")
     if x_max is not None and not (math.isfinite(x_max) and x_max > 0):
         raise ValueError("x_max must be positive")
     f = _variance_callable(variance)
     z_a = float(stats.norm.ppf(1 - alpha))
     z_b = float(stats.norm.ppf(1 - beta))
+    if z_a + z_b <= 0.0:
+        raise ValueError("alpha + beta must be less than 1")
 
     def sigma(z: float) -> float:
         v = f(z)
@@ -128,12 +136,22 @@ def detection_capability(
     x_d = float("inf")
     sigma_d = float("inf")
     try:
+        bracketed = False
         if x_max is None:
             for _ in range(60):
-                if gap(hi) > 0:
+                if not math.isfinite(hi):
+                    break
+                g_hi = gap(hi)
+                if not math.isfinite(g_hi):
+                    break
+                if g_hi > 0:
+                    bracketed = True
                     break
                 hi *= 2.0
-        if gap(hi) > 0:
+        else:
+            g_hi = gap(hi)
+            bracketed = math.isfinite(g_hi) and g_hi > 0
+        if bracketed:
             x_d = float(optimize.brentq(gap, 0.0, hi, xtol=1e-12, rtol=1e-10))
             sigma_d = sigma(z_0 + x_d)
     except ValueError:

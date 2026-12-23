@@ -71,3 +71,55 @@ Every item below was reproduced directly against `origin/main` (`180effa`) prior
 11. **Double warning in `agreement_table` at `N < 30`:** `agreement_table` triggers `cluster_bootstrap` once inside `bland_altman` (for LoA) and once for error metrics (`rmse`, `mae`, percentiles), so callers see two `N < 30` warnings per small-`N` table/subgroup.
 12. **Sadler (2019) mean-axis coupling:** `sadler_bland_altman(..., u_axis="mean")` induces/amplifies proportional bias and heteroscedasticity whenever `sigma_Y >> sigma_X` (always compare against `u_axis="reference"` when a low-error reference exists).
 13. **Optional Bayesian backend:** `agreekit[bayes]` (`src/agreekit/bayes.py`) was outside this pressure-test script's scope.
+
+---
+
+## Round 2: Deep Pressure-Test, Full-Surface Hardening & Independent Cross-Checks
+
+**Date:** 2026-12-23  
+**Scope:** Closed all actionable Round 1 limitations (#1–#6, #8/#11, #13) and audited **all 11 modules** in `src/agreekit/` (including `bayes.py`) for additional edge-case, overflow, missing-value, and input-validation bugs.  
+**Test Suite:** [`tests/test_aggressor_round2.py`](../../tests/test_aggressor_round2.py) (+17 test functions: regression tests, 120 randomized fuzz cases covering every public function in `agreekit.__all__` plus `agreekit.bayes`, and 5 independent from-scratch mathematical cross-checks).
+
+### Round 2 Verification Results
+
+| Check | Result |
+|---|---|
+| Core CI (`pytest -q`, `agreekit/.venv`) | `174 passed, 2 skipped, 17 warnings` (`53.32s`, +17 tests vs Round 1; down from 26 warnings thanks to `agreement_table` deduplication; zero `RuntimeWarning`s) |
+| PyMC / nutpie env (`tests/test_bayes.py -q`, `f1-track-predictor/.venv`) | `5 passed` (`23.36s`, full MCMC + `prior_predictive` + `posterior_predictive` + `log_likelihood` + `log_prior`) |
+| `ruff check src/ tests/test_aggressor_round2.py` | `All checks passed!` |
+
+### Round 1 Limitations Closed + Additional Round 2 Bugs Found and Fixed
+
+| # | Module / Function | Issue Closed / New Bug Found | Minimal Fix Applied |
+|---|---|---|---|
+| R2-1 | `bootstrap.py` & `classification.py` | `classification_table` lacked the `N < 30` cluster-bootstrap warning; `confidence`, `n_boot`, `min_subjects`, and empty `labels` were unvalidated; `cluster_bootstrap` raised `IndexError` on 0D `diff` and did not reject `bool` `n_boot`. | Extracted thread-safe `_warn_small_n_bootstrap()` + `ContextVar` collector in `bootstrap.py`; called it in `classification.py`; validated `confidence`/`n_boot`/`min_subjects`/`labels`, 0D `diff`, and `bool` `n_boot`. |
+| R2-2 | `variance_function.py` | Decreasing `linear` / `rocke_lorenzato` curves predicting negative variance on extrapolated `u_grid` or `u_floor` emitted `RuntimeWarning` in `np.sqrt` and silent `NaN`; `sd_uncertainty` divided `0 / 0` at `constant_cv` `u = 0`; `confidence`, `exponent`, `exponent_grid`, `max_iter`, `tol`, `k`, `n_grid`, `u_floor`, and 2D inputs were unvalidated. | Masked `predict_sd` (`var >= 0`) and `sd_uncertainty` (returns `0.0` at exact zero variance with zero half-width, `NaN` elsewhere) with zero `RuntimeWarning`s; emitted explicit `UserWarning` in `sadler_bland_altman` when `f(U) < 0` or non-finite on `u_grid` or `u_floor` (honestly leaving SD/LoA `NaN` instead of clamping to zero); added parameter and 1D shape validation. |
+| R2-3 | `report.py` — `error_metrics()`, `evaluate_kpi()`, `evaluate_parity_metric()` | `error_metrics` returned `nan` on empty `diff` and `inf`/`nan` with `RuntimeWarning` when `reference == 0` under `mape`/`within_pct` (and did not validate non-finite inputs, `percentiles`, or tolerances); `evaluate_kpi` silently returned `passed = False` on `NaN`/`Inf`; `evaluate_parity_metric` allowed `inf` `margin`, `nan`/`inf` `tie_margin`, and invalid `confidence`/`assurance_threshold`/`cliffs_delta_threshold`. | Added explicit `ValueError` guards for all invalid/empty/non-finite/zero-reference cases in `error_metrics`, `evaluate_kpi` (including `ci` finiteness and ordering), and `evaluate_parity_metric`. |
+| R2-4 | `report.py` — `agreement_table()` | Emitted duplicate `N < 30` cluster-bootstrap warnings inside a single call (2 per small-`N` table/subgroup). | Used `_SMALL_N_WARN_COLLECTOR` (`ContextVar`, thread-safe, respects caller `warnings.simplefilter("ignore")`) to consolidate into one warning per `agreement_table()` call (`N = lo-hi` across multiple small subgroups). |
+| R2-5 | `design.py` | `bias_margin` and `loa_margin` silently returned `NaN` for `n < 2` and invalid `confidence` (and unvalidated `k`); `sample_size_paired_non_inferiority` raised uncaught `OverflowError` on `sigma = 1e200`; `sample_size_for_attrition` did not reject `bool`/`nan` `n_analyzable`. | Raised `ValueError` for invalid `n`, `confidence`, `k`, and `n_analyzable`; rewrote sample-size calculation using scaled `ratio = sigma_pair / gap` (or `sqrt(2*(1-rho))*(sigma/gap)`) with `OverflowError` -> `ValueError`, eliminating spurious overflow when `sigma` and `margin` share large scales. |
+| R2-6 | `detection.py` — `detection_capability()` | Allowed `alpha + beta >= 1` (producing negative `x_c` and `x_d = inf`), non-finite `z_0`/`mu_0`, `bool`/`nan` `m`, and lacked finiteness guard in the bracket-doubling loop. | Added `alpha + beta < 1` (and `z_a + z_b > 0`), `z_0`, `mu_0`, and `m` validation; guarded `hi` expansion against overflow/`NaN`. |
+| R2-7 | `aggressor.py` | `aggressor_metrics` reported misleading `false_alarm_rate = 0.0` when `n_gated == 0` (mathematically `0/0`); allowed `n_gated > n_total` when paired with negative `n_suppressed` summing to `n_total`; `evaluate_aggressor` silently coerced `None` in object arrays to `False`. | Changed `false_alarm_rate` to `float("nan")` when `n_gated == 0` (keeping `upper_bound = 1.0`, `total_false_alarm_rate = 0.0`, and `total_upper_bound` exact); enforced `0 <= n_gated, n_suppressed <= n_total`; rejected `None`/`NaN`/unconvertible values in object mask arrays. |
+| R2-8 | `bayes.py` | `_validate_inputs` silently flattened 2D `diffs`/`subjects` and allowed `bool` `k`/`prior_scale`; `fit_bayesian_bland_altman` did not validate `draws`, `tune`, `target_accept`, or `prior_draws`; `summarize_bayesian_ba` deferred `hdi_prob` validation until after importing ArviZ, did not validate `family`/`k`, and computed `np.std(marginal, ddof=1)` without guarding `size == 1`. | Enforced 1D shape and `bool` rejection in `_validate_inputs`; added `_validate_sampler_args()` run before optional imports; moved `hdi_prob`/`family`/`k` checks before `_require_bayes()`; guarded single-draw `marginal` SD (`nan`, no `RuntimeWarning`). Note: `codes_for` already rejects `NaN`, `None`, `pd.NA`, `NaT`, and mixed unorderable subject IDs. |
+| R2-9 | `variance.py`, `agreement.py`, `dominance.py` | `codes_for` treated `datetime64`/`timedelta64` `NaT` as a valid subject; `variance_components` did not reject non-finite `diff`; `bayesian_assurance` and `paired_cliffs_delta` allowed `margin = inf`; `exact_loa_ci` and `predecessor_power_prior` did not guard `bool`/`nan` `n` / `n_current_subjects`. | Added `np.isnat` check in `codes_for`, `np.all(np.isfinite(diff))` in `variance_components`, `math.isfinite(margin)` in `bayesian_assurance`/`paired_cliffs_delta`, and `bool`/`isfinite` guards on `n`/`n_current_subjects`. |
+
+### Fuzzing & Independent Cross-Check Results (`tests/test_aggressor_round2.py`)
+
+| Suite Component | Scope | Result |
+|---|---|---|
+| Randomized fuzzing (`seed = sum(map(ord, "agreekit-fuzz-r2"))`) | 120 ugly cases across 10 regimes (`1e-8`, `1e8`, mixed sign, discrete integer sensors, exact ties, heavy outliers, `m = [1, 1, 1, 50]`, `MS_between < MS_within`, negative correlation, identical devices) exercising **every public function in `agreekit.__all__`** plus `linear`/`power`/`turning_point`/`constant_cv` on positive `u` and `agreekit.bayes._validate_inputs` | **PASS** — zero uncaught `ZeroDivisionError`/`IndexError`/`TypeError`, zero silent `NaN`/`Inf`, all bounds valid (`lower <= upper`, `0 <= ICC <= 1`, `sigma >= 0`, `0 <= p <= 1`, `-1 <= delta <= 1`) |
+| `variance_components` cross-check | Direct hand-coded unbalanced one-way ANOVA (`MS_between`, `MS_within`, `n0`, `var_between`, `var_mean`, `icc`) | Exact match (`rel <= 1e-12`) |
+| `clopper_pearson_upper` & `zero_event_bound` cross-check | `scipy.stats.beta.ppf` across `conf in {0.90, 0.95, 0.99}`, `n in {1..100000}`, `k in {0, 1, 5}` | Exact match (`rel <= 1e-12`) |
+| `paired_cliffs_delta` cross-check | Pure-Python paired dominance loop across `margin in {0.0, 0.25, 1.0}` (plus explicit distinction vs unpaired $O(n^2)$ all-pairs Cliff's delta: `1.0` vs `7/16 = 0.4375`) | Exact match (`abs <= 1e-15`) |
+| `bayesian_assurance` cross-check | Direct Monte Carlo (`300,000` Student-$t$ posterior draws) for flat (`inf`) and informative priors, both `greater` and `less` | Within `4 * MC SE` |
+| `breusch_pagan_test` cross-check | Direct normal-equations OLS auxiliary regression of $g = h^2 / \overline{h^2}$ on `[1, u]` (heteroscedastic alternative: exact `SS_reg / 2`; homoscedastic Gaussian null: agrees with Koenker `n * R^2`) | Exact match (`rel <= 1e-12`) |
+
+### Deliberate Design Boundaries (Not Bugs)
+
+1. **`variance_components` with `n_subjects == 1`:** Leaves `var_between = nan` and `var_mean = nan` because between-subject variance is unidentifiable from a single subject (`predecessor_power_prior` falls back to `1e6`).
+2. **`variance_function.py` degenerate inputs:** `fit_variance_function` raises `ValueError` on zero-variance differences; `constant_cv` raises `RuntimeError` when any `u == 0`; negative variance extrapolation on `u_grid`/`u_floor` warns via `UserWarning` and returns `NaN` rather than clamping to an arbitrary floor.
+3. **`aggressor_metrics` with `n_gated == 0`:** Returns `false_alarm_rate = nan` (undefined `0/0`) alongside `upper_bound = 1.0`, `total_false_alarm_rate = 0.0`, and `total_upper_bound = zero_event_bound(n_total)`.
+4. **`paired_cliffs_delta` semantics:** Computes paired matched-index ordinal dominance ($\frac{1}{n}\sum_i \mathbb{I}(a_i - b_i > \tau) - \mathbb{I}(a_i - b_i < -\tau)$), not the unpaired two-sample $O(n^2)$ statistic.
+5. **Pooled excess kurtosis diagnostic:** `bland_altman` computes pooled sample excess kurtosis (`n >= 20`, unadjusted for clustering); heteroscedasticity or bimodal mixtures can also exceed `3.0`.
+6. **Sadler (2019) mean-axis coupling:** `sadler_bland_altman(..., u_axis="mean")` induces proportional bias when `sigma_Y >> sigma_X` (compare against `u_axis="reference"` when a low-error reference exists).
+7. **Classification `by=` warnings:** Unlike `agreement_table`, `classification_table` emits one `N < 30` warning per small-`N` subgroup.
+8. **Constant differences in `agreekit.bayes`:** Raises `ValueError` when `prior_scale=None` (empirical SD is `0`), and allows building the model when an explicit finite positive `prior_scale` is supplied.
