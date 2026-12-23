@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import warnings
 from dataclasses import dataclass
 
 import numpy as np
@@ -13,6 +14,8 @@ from .design import Z_95
 from .variance import VarianceComponents, codes_for, variance_components
 
 Interval = tuple[float, float]
+_HEAVY_TAIL_MIN_N = 20
+_HEAVY_TAIL_EXCESS_KURTOSIS = 3.0
 
 
 @dataclass(frozen=True)
@@ -47,6 +50,16 @@ def exact_loa_ci(
     of freedom and non-centrality -/+ k*sqrt(n), which inverts to an interval
     that is asymmetric about the estimated limit: wider on the outside.
     """
+    if n < 2:
+        raise ValueError("n must be at least 2")
+    if not math.isfinite(bias):
+        raise ValueError("bias must be finite")
+    if not (math.isfinite(sd) and sd >= 0):
+        raise ValueError("sd must be finite and non-negative")
+    if not (math.isfinite(k) and k >= 0):
+        raise ValueError("k must be finite and non-negative")
+    if not (0.0 < confidence < 1.0):
+        raise ValueError("confidence must be between 0 and 1")
     tail = (1 - confidence) / 2
     t_near, t_far = stats.nct.ppf([tail, 1 - tail], n - 1, k * math.sqrt(n)) / math.sqrt(n)
     upper = (bias + sd * t_near, bias + sd * t_far)
@@ -72,12 +85,40 @@ def bland_altman(
     resampling subjects.
     """
     diff = np.asarray(diff, dtype=float)
+    if diff.ndim != 1:
+        raise ValueError("diff must be 1-dimensional")
+    if diff.size == 0:
+        raise ValueError("diff cannot be empty")
     if np.isnan(diff).any():
         raise ValueError("diff contains missing values; drop them before calling")
+    if np.isinf(diff).any():
+        raise ValueError("diff contains non-finite values; drop them before calling")
+    if not (math.isfinite(k) and k >= 0):
+        raise ValueError("k must be finite and non-negative")
+    if not (0.0 < confidence < 1.0):
+        raise ValueError("confidence must be between 0 and 1")
     codes = codes_for(subject, diff.size)
     vc = variance_components(diff, codes)
     if vc.n_subjects < 2:
         raise ValueError("at least two subjects are needed")
+    if vc.n_obs > vc.n_subjects and n_boot < 1:
+        raise ValueError("n_boot must be at least 1")
+
+    if diff.size >= _HEAVY_TAIL_MIN_N and float(np.ptp(diff)) > 0.0:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            excess_kurtosis = float(stats.kurtosis(diff, fisher=True, bias=False))
+        if math.isfinite(excess_kurtosis) and excess_kurtosis > _HEAVY_TAIL_EXCESS_KURTOSIS:
+            warnings.warn(
+                f"Excess kurtosis is {excess_kurtosis:.2f} "
+                f"(> {_HEAVY_TAIL_EXCESS_KURTOSIS:.1f}, n = {diff.size}). Normal +/- {k:.2f} SD "
+                "limits of agreement can severely miscalibrate heavy-tailed or artifact-prone "
+                "data (e.g., PhysioNet BIDMC: nu = 1.46, Delta ELPD = +1,069). Consider "
+                "agreekit[bayes] (fit_bayesian_bland_altman(..., family='student_t')) or "
+                "non-parametric quantile LoA.",
+                UserWarning,
+                stacklevel=2,
+            )
 
     sd = math.sqrt(vc.var_total)
     t_crit = float(stats.t.ppf(0.5 + confidence / 2, vc.n_subjects - 1))
@@ -131,11 +172,28 @@ def tost(diff, margin: float, subject=None, *, alpha: float = 0.05) -> Equivalen
     Uses the clustering-aware standard error of the bias, so repeated samples
     from the same subject do not inflate the evidence.
     """
-    if not margin > 0:
+    if not (math.isfinite(margin) and margin > 0):
         raise ValueError("margin must be positive")
+    if not (0.0 < alpha < 1.0):
+        raise ValueError("alpha must be between 0 and 1")
     diff = np.asarray(diff, dtype=float)
+    if diff.ndim != 1:
+        raise ValueError("diff must be 1-dimensional")
+    if diff.size == 0:
+        raise ValueError("diff cannot be empty")
+    if np.isnan(diff).any():
+        raise ValueError("diff contains missing values; drop them before calling")
+    if np.isinf(diff).any():
+        raise ValueError("diff contains non-finite values; drop them before calling")
     vc = variance_components(diff, codes_for(subject, diff.size))
+    if vc.n_subjects < 2:
+        raise ValueError("at least two subjects are needed")
     se, df = math.sqrt(vc.var_mean), vc.n_subjects - 1
+    if se == 0.0:
+        p_lower = 0.0 if vc.mean > -margin else (0.5 if vc.mean == -margin else 1.0)
+        p_upper = 0.0 if vc.mean < margin else (0.5 if vc.mean == margin else 1.0)
+        p_value = max(p_lower, p_upper)
+        return Equivalence(margin, alpha, vc.mean, (vc.mean, vc.mean), p_value, p_value < alpha)
     p_lower = float(stats.t.sf((vc.mean + margin) / se, df))
     p_upper = float(stats.t.cdf((vc.mean - margin) / se, df))
     p_value = max(p_lower, p_upper)
@@ -162,6 +220,8 @@ def bayesian_assurance(
     """
     if math.isnan(margin) or margin <= 0:
         raise ValueError("margin must be positive")
+    if not math.isfinite(prior_mean):
+        raise ValueError("prior_mean must be finite")
     if math.isnan(prior_variance) or prior_variance <= 0:
         raise ValueError("prior_variance must be positive")
     if alternative not in ("greater", "less"):
@@ -250,7 +310,7 @@ def predecessor_power_prior(
         raise ValueError("at least one predecessor subject is needed")
 
     effective_borrowed = min(alpha_0 * vc.n_subjects, float(n_current_subjects))
-    if effective_borrowed <= 0.0 or vc.var_mean <= 0.0:
+    if effective_borrowed <= 0.0 or not (vc.var_mean > 0.0):
         return float(vc.mean), 1e6
 
     prior_variance = float(vc.var_mean * (vc.n_subjects / effective_borrowed))

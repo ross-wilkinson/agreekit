@@ -56,8 +56,10 @@ def sample_size_paired_non_inferiority(
     For score/agreement metrics (higher_is_better=True), delta < 0 represents degradation
     and delta > 0 represents improvement (gap = margin + delta).
     """
-    if math.isnan(margin) or margin <= 0:
+    if not math.isfinite(margin) or margin <= 0:
         raise ValueError("margin must be positive")
+    if not math.isfinite(delta):
+        raise ValueError("delta must be finite")
     if higher_is_better:
         gap = margin + delta
         if gap <= 0:
@@ -75,11 +77,11 @@ def sample_size_paired_non_inferiority(
         raise ValueError("specify either sigma or sigma_pair, not both")
 
     if sigma_pair is not None:
-        if sigma_pair <= 0:
+        if not math.isfinite(sigma_pair) or sigma_pair <= 0:
             raise ValueError("sigma_pair must be positive")
         var_pair = sigma_pair**2
     elif sigma is not None:
-        if sigma <= 0:
+        if not math.isfinite(sigma) or sigma <= 0:
             raise ValueError("sigma must be positive")
         if not (-1.0 <= rho < 1.0):
             raise ValueError("rho must be in [-1, 1)")
@@ -91,6 +93,8 @@ def sample_size_paired_non_inferiority(
 
     z_alpha = float(stats.norm.ppf(1.0 - alpha))
     z_beta = float(stats.norm.ppf(power))
+    if z_alpha + z_beta <= 0:
+        raise ValueError("power must exceed alpha for a non-inferiority sample size")
     n = ((z_alpha + z_beta) ** 2 * var_pair) / (gap**2)
     return max(2, math.ceil(n))
 

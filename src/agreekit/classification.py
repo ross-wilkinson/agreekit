@@ -16,6 +16,7 @@ import numpy as np
 import pandas as pd
 
 from .report import split_by
+from .variance import codes_for
 
 PER_CLASS = ("sensitivity", "specificity", "ppv")
 
@@ -80,10 +81,7 @@ def _one_group(device, reference, subject, labels, average, confidence, n_boot, 
     position = {label: i for i, label in enumerate(labels)}
     row = np.array([position[v] for v in reference])
     column = np.array([position[v] for v in device])
-    if subject is None:
-        codes = np.arange(row.size)
-    else:
-        _, codes = np.unique(subject, return_inverse=True)
+    codes = codes_for(subject, row.size)
     n_subjects = int(codes.max()) + 1
 
     per_subject = np.zeros((n_subjects, k, k))

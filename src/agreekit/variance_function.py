@@ -266,6 +266,8 @@ def fit_variance_function(
     if d.size <= p + 1:
         raise ValueError(f"need more than {p + 1} finite pairs to fit {model!r}")
     y = (d - d.mean()) ** 2 if center else d**2
+    if np.all(y == 0.0):
+        raise ValueError("differences have zero variance; cannot fit a variance function")
     # Guard exact zeros (e.g. integer-valued data) which break log-likelihood.
     y = np.maximum(y, np.finfo(float).tiny)
 
@@ -336,6 +338,8 @@ def breusch_pagan_test(
     """
     d = np.asarray(diff, dtype=float)
     uu = np.asarray(u, dtype=float)
+    if d.shape != uu.shape:
+        raise ValueError("diff and u must have the same shape")
     if variance is None:
         f = np.ones_like(d)
     elif isinstance(variance, VarianceFunctionFit):
@@ -462,7 +466,13 @@ def sadler_bland_altman(
     if u_axis not in ("reference", "mean"):
         raise ValueError("u_axis must be 'reference' or 'mean'")
     keep = np.isfinite(x) & np.isfinite(y)
-    sub = None if subject is None else np.asarray(subject)[keep]
+    if subject is not None:
+        sub_all = np.asarray(subject)
+        if sub_all.shape != x.shape:
+            raise ValueError("subject must have the same shape as reference and test")
+        sub = sub_all[keep]
+    else:
+        sub = None
     x, y = x[keep], y[keep]
     d = y - x
     u = x if u_axis == "reference" else (x + y) / 2.0
@@ -475,8 +485,10 @@ def sadler_bland_altman(
 
     if sub is not None:
         vc = variance_components(z, codes_for(sub, z.size))
+        if vc.n_subjects < 2:
+            raise ValueError("at least two subjects are needed")
         n_eff = float(vc.n_effective)
-        df = float(max(vc.n_subjects - 1, 1))
+        df = float(vc.n_subjects - 1)
     else:
         n_eff = float(z.size)
         df = float(z.size - 1)

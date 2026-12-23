@@ -8,11 +8,13 @@ studied rather than how many rows were recorded.
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Callable
 
 import numpy as np
 
 Statistic = Callable[[np.ndarray, np.ndarray], dict[str, float]]
+_SMALL_N_BOOTSTRAP_THRESHOLD = 30
 
 
 def cluster_bootstrap(
@@ -31,10 +33,38 @@ def cluster_bootstrap(
     appears as two distinct subjects.
     """
     diff = np.asarray(diff)
+    codes = np.asarray(codes)
+    if codes.ndim != 1:
+        raise ValueError("codes must be 1-dimensional")
+    if diff.shape[0] == 0 or codes.size == 0:
+        raise ValueError("diff and codes cannot be empty")
+    if diff.shape[0] != codes.size:
+        raise ValueError("codes must have the same length as diff")
+    if not np.issubdtype(codes.dtype, np.integer):
+        raise ValueError("codes must be integer subject codes 0..n-1")
+    if int(codes.min()) < 0:
+        raise ValueError("codes must be contiguous integers 0..n-1 with every code present")
+    if n_boot < 1:
+        raise ValueError("n_boot must be at least 1")
+    if not (0.0 < confidence < 1.0):
+        raise ValueError("confidence must be between 0 and 1")
+
     order = np.argsort(codes, kind="stable")
     counts = np.bincount(codes)
+    if np.any(counts == 0):
+        raise ValueError("codes must be contiguous integers 0..n-1 with every code present")
     starts = np.concatenate(([0], np.cumsum(counts)[:-1]))
     n_subjects = counts.size
+    if n_subjects < _SMALL_N_BOOTSTRAP_THRESHOLD:
+        warnings.warn(
+            f"Percentile cluster bootstrap with N = {n_subjects} subjects "
+            f"(< {_SMALL_N_BOOTSTRAP_THRESHOLD}) substantially undercovers variance components "
+            "and LoA on the optimistic/outer side (73-86% empirical coverage at N = 8-20 in "
+            "Case Study 1). Consider agreekit[bayes] (fit_bayesian_bland_altman) or Carkeet "
+            "exact_loa_ci where applicable.",
+            UserWarning,
+            stacklevel=2,
+        )
     rng = np.random.default_rng(seed)
 
     draws: dict[str, list[float]] = {}

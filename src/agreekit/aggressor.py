@@ -63,9 +63,9 @@ def zero_event_bound(
         raise ValueError("confidence must be between 0 and 1")
 
     if method == "exact":
-        return float(1.0 - (1.0 - confidence) ** (1.0 / n))
+        return float(-math.expm1(math.log1p(-confidence) / n))
     elif method == "rule_of_three":
-        return min(1.0, float(-math.log(1.0 - confidence) / n))
+        return min(1.0, float(-math.log1p(-confidence) / n))
     else:
         raise ValueError('method must be "exact" or "rule_of_three"')
 
@@ -89,7 +89,7 @@ def clopper_pearson_upper(
         raise ValueError("confidence must be between 0 and 1")
 
     if k == 0:
-        return float(1.0 - (1.0 - confidence) ** (1.0 / n))
+        return float(-math.expm1(math.log1p(-confidence) / n))
     if k == n:
         return 1.0
     return float(stats.beta.ppf(confidence, k + 1, n - k))
@@ -170,8 +170,14 @@ def evaluate_aggressor(
     confidence: float = 0.95,
 ) -> AggressorResult:
     """Evaluates aggressor stream metrics from boolean condition masks."""
-    gate_arr = np.asarray(passed_gate, dtype=bool).ravel()
-    alarm_arr = np.asarray(false_alarm, dtype=bool).ravel()
+    gate_raw = np.asarray(passed_gate).ravel()
+    alarm_raw = np.asarray(false_alarm).ravel()
+    if (np.issubdtype(gate_raw.dtype, np.floating) and np.isnan(gate_raw).any()) or (
+        np.issubdtype(alarm_raw.dtype, np.floating) and np.isnan(alarm_raw).any()
+    ):
+        raise ValueError("passed_gate and false_alarm cannot contain missing values")
+    gate_arr = gate_raw.astype(bool)
+    alarm_arr = alarm_raw.astype(bool)
 
     if gate_arr.size != alarm_arr.size:
         raise ValueError("passed_gate and false_alarm must have the same length")

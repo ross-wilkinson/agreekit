@@ -21,6 +21,7 @@ reports.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from typing import Any
@@ -96,12 +97,14 @@ def detection_capability(
     x_max
         Upper search bound for ``x_D``. Defaults to an expanding bracket.
     """
-    if slope <= 0:
+    if not (math.isfinite(slope) and slope > 0):
         raise ValueError("slope must be positive")
     if not (0 < alpha < 1 and 0 < beta < 1):
         raise ValueError("alpha and beta must lie in (0, 1)")
     if m < 1:
         raise ValueError("m must be >= 1")
+    if x_max is not None and not (math.isfinite(x_max) and x_max > 0):
+        raise ValueError("x_max must be positive")
     f = _variance_callable(variance)
     z_a = float(stats.norm.ppf(1 - alpha))
     z_b = float(stats.norm.ppf(1 - beta))

@@ -9,6 +9,7 @@ repeated-measures study knows.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import numpy as np
@@ -47,7 +48,21 @@ def codes_for(subject, n_obs: int) -> np.ndarray:
     """Integer subject codes 0..n-1. No subject column means every row is its own subject."""
     if subject is None:
         return np.arange(n_obs)
-    _, codes = np.unique(np.asarray(subject), return_inverse=True)
+    arr = np.asarray(subject)
+    if arr.ndim != 1 or arr.size != n_obs:
+        raise ValueError("subject must have the same length as the data")
+    if np.issubdtype(arr.dtype, np.floating) and np.isnan(arr).any():
+        raise ValueError("subject contains missing values; drop them before calling")
+    if arr.dtype == object and any(
+        v is None or (isinstance(v, float) and math.isnan(v)) for v in arr
+    ):
+        raise ValueError("subject contains missing values; drop them before calling")
+    try:
+        _, codes = np.unique(arr, return_inverse=True)
+    except TypeError as exc:
+        raise ValueError(
+            "subject contains missing or unorderable values; drop or cast them before calling"
+        ) from exc
     return codes
 
 
@@ -59,8 +74,23 @@ def variance_components(diff: np.ndarray, codes: np.ndarray) -> VarianceComponen
     0..n-1 with every code present.
     """
     diff = np.asarray(diff, dtype=float)
+    codes = np.asarray(codes)
+    if diff.ndim != 1:
+        raise ValueError("diff must be 1-dimensional")
+    if codes.ndim != 1:
+        raise ValueError("codes must be 1-dimensional")
     n_obs = diff.size
+    if n_obs == 0:
+        raise ValueError("diff cannot be empty")
+    if codes.size != n_obs:
+        raise ValueError("codes must have the same length as diff")
+    if not np.issubdtype(codes.dtype, np.integer):
+        raise ValueError("codes must be integer subject codes 0..n-1")
+    if int(codes.min()) < 0:
+        raise ValueError("codes must be contiguous integers 0..n-1 with every code present")
     counts = np.bincount(codes)
+    if np.any(counts == 0):
+        raise ValueError("codes must be contiguous integers 0..n-1 with every code present")
     n_subjects = counts.size
     mean = float(diff.mean())
 

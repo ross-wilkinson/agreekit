@@ -113,7 +113,7 @@ def paired_cliffs_delta(
         raise ValueError("diff_a and diff_b contain missing values; drop them before calling")
     if np.isinf(diff_a).any() or np.isinf(diff_b).any():
         raise ValueError("diff_a and diff_b contain non-finite values; drop them before calling")
-    if margin < 0:
+    if math.isnan(margin) or margin < 0:
         raise ValueError("margin must be non-negative")
     if not (0 < confidence < 1):
         raise ValueError("confidence must be between 0 and 1")
