@@ -22,3 +22,6 @@ node_modules/
 
 # Local Bayesian MCMC trace files (regenerate via workflow scripts)
 reports/**/*.nc
+
+# Bundled interactive Plotly gallery HTML (regenerate via scripts/generate_viz_gallery.py)
+reports/viz-gallery/*.html
