@@ -563,11 +563,563 @@ def summarize_bayesian_ba(
     )
 
 
+def _has_idata_group(idata: Any, group: str) -> bool:
+    """Return True if an InferenceData or DataTree contains the named group."""
+    if hasattr(idata, "groups") and callable(idata.groups):
+        try:
+            groups = set(idata.groups())
+            if group in groups or f"/{group}" in groups:
+                return True
+        except TypeError:
+            pass
+    try:
+        if group in idata:
+            return True
+    except TypeError:
+        pass
+    return hasattr(idata, group) and getattr(idata, group) is not None
+
+
+def _diag_palette(theme: str) -> dict[str, Any]:
+    """Neutral supplementary-material palette matching agreekit.plots themes."""
+    if theme == "light":
+        return {
+            "paper_bg": "#FFFFFF",
+            "plot_bg": "#F8FAFC",
+            "text": "#0F172A",
+            "muted": "#64748B",
+            "accent": "#0369A1",
+            "secondary": "#475569",
+            "alert": "#DC2626",
+            "border": "#CBD5E1",
+            "grid": "#0F172A",
+            "grid_alpha": 0.07,
+            "chain_colors": ["#0369A1", "#475569", "#0EA5E9", "#94A3B8", "#1E3A5F", "#64748B"],
+        }
+    if theme == "dark":
+        return {
+            "paper_bg": "#0D1117",
+            "plot_bg": "#0F141B",
+            "text": "#E6EDF3",
+            "muted": "#8B949E",
+            "accent": "#58A6FF",
+            "secondary": "#A5B4FC",
+            "alert": "#EF4444",
+            "border": "#30363D",
+            "grid": "#94A3B8",
+            "grid_alpha": 0.10,
+            "chain_colors": ["#58A6FF", "#A5B4FC", "#94A3B8", "#38BDF8", "#CBD5E1", "#64748B"],
+        }
+    raise ValueError(f"theme must be 'light' or 'dark', got {theme!r}")
+
+
+def _style_mpl_axes(fig: Any, pal: dict[str, Any]) -> None:
+    """Apply consistent neutral typography, grid, and spine styling to a figure."""
+    fig.patch.set_facecolor(pal["paper_bg"])
+    for ax in fig.axes:
+        ax.set_facecolor(pal["plot_bg"])
+        ax.tick_params(colors=pal["muted"], labelsize=8.5, length=3.0)
+        ax.xaxis.label.set_color(pal["muted"])
+        ax.yaxis.label.set_color(pal["muted"])
+        ax.title.set_color(pal["text"])
+        for side in ("top", "right"):
+            if side in ax.spines:
+                ax.spines[side].set_visible(False)
+        for side in ("left", "bottom"):
+            if side in ax.spines:
+                ax.spines[side].set_color(pal["border"])
+                ax.spines[side].set_linewidth(0.8)
+        ax.grid(True, color=pal["grid"], alpha=pal["grid_alpha"], linewidth=0.7)
+        ax.set_axisbelow(True)
+
+
+def _close_new_figures(plt: Any, before_nums: set[int]) -> None:
+    """Close only matplotlib figures created since ``before_nums`` was captured."""
+    for fnum in list(plt.get_fignums()):
+        if fnum not in before_nums:
+            plt.close(fnum)
+
+
+def plot_diagnostics(
+    idata: Any,
+    out_dir: str | Path,
+    *,
+    theme: Literal["light", "dark"] = "light",
+    var_names: list[str] | tuple[str, ...] | None = None,
+    dpi: int = 200,
+    prefix: str = "",
+) -> dict[str, Path]:
+    """Export publication-quality Bayesian diagnostic PNGs for supplementary material.
+
+    All plotting and ArviZ dependencies (``arviz``, ``arviz_stats``,
+    ``arviz_plots``, ``matplotlib``, ``scipy``) are imported lazily inside this
+    function so importing ``agreekit`` or ``agreekit.bayes`` incurs zero overhead.
+
+    Generates up to six high-DPI PNGs in ``out_dir``, gracefully skipping any
+    plot whose required InferenceData group is absent:
+
+    - ``trace.png``: posterior trace & KDE panels (``az.plot_trace``)
+    - ``rank.png``: rank-normalized chain uniformity bars (``az.plot_rank``)
+    - ``posterior_predictive.png``: PPC distribution check (``azp.plot_ppc_dist``)
+    - ``loo_pit.png``: PIT ΔECDF simultaneous 99% envelope check (when both
+      ``log_likelihood`` and ``posterior_predictive`` are present)
+    - ``khat.png``: pointwise PSIS-LOO Pareto *k* values (``az.plot_khat``)
+    - ``psense.png``: power-scaling prior sensitivity CDFs with PSIS-weighted
+      marginals (compatible with ``arviz 0.23.x`` + ``xarray 2026.x``)
+
+    Parameters
+    ----------
+    idata:
+        Fitted ArviZ ``InferenceData`` or xarray ``DataTree``.
+    out_dir:
+        Output directory (created if missing).
+    theme:
+        ``"light"`` (Editorial Paper) or ``"dark"`` (Blueprint Obsidian).
+    var_names:
+        Variables to show in trace, rank, and prior-sensitivity panels. Defaults
+        to the intersection of
+        ``["bias", "sigma_between", "sigma_within", "sigma_total", "loa_lower",
+        "loa_upper", "icc", "nu"]`` with ``idata.posterior.data_vars``.
+    dpi:
+        Output resolution in dots per inch (default ``200``).
+    prefix:
+        Optional filename prefix (e.g. ``"normal_"`` -> ``normal_trace.png``).
+
+    Returns
+    -------
+    dict[str, Path]
+        Mapping from canonical diagnostic key to written PNG path.
+    """
+    pal = _diag_palette(theme)
+    if isinstance(dpi, bool) or not isinstance(dpi, (int, np.integer)) or int(dpi) < 1:
+        raise ValueError("dpi must be a positive integer")
+    dpi_int = int(dpi)
+
+    try:
+        import arviz as az
+        import matplotlib
+
+        if matplotlib.get_backend().lower() != "agg":
+            try:
+                matplotlib.use("Agg")
+            except (ImportError, RuntimeError, ValueError):
+                pass
+        import matplotlib.pyplot as plt
+        from scipy import stats as scipy_stats
+    except ImportError as exc:
+        raise ImportError(
+            "Bayesian diagnostic plotting requires optional dependencies "
+            "('arviz', 'matplotlib', 'scipy'). "
+            'Install them with: pip install "agreekit[bayes]" matplotlib'
+        ) from exc
+
+    # Optional ArviZ 0.23+ companion packages (imported lazily inside function).
+    try:
+        import arviz_plots as azp
+    except ImportError:
+        azp = None
+    try:
+        import arviz_stats as azs
+    except ImportError:
+        azs = None
+    try:
+        from arviz_base import convert_to_datatree
+    except ImportError:
+        convert_to_datatree = None
+
+    out_path = Path(out_dir)
+    out_path.mkdir(parents=True, exist_ok=True)
+    written: dict[str, Path] = {}
+
+    if not _has_idata_group(idata, "posterior"):
+        return written
+
+    posterior = idata.posterior
+    default_vars = (*SUMMARY_VARS, "nu")
+    if var_names is None:
+        selected_vars = [v for v in default_vars if v in posterior.data_vars]
+    else:
+        selected_vars = [str(v) for v in var_names if str(v) in posterior.data_vars]
+
+    rc = {
+        "font.family": "sans-serif",
+        "font.sans-serif": ["Inter", "DejaVu Sans", "Arial", "Helvetica"],
+        "figure.facecolor": pal["paper_bg"],
+        "axes.facecolor": pal["plot_bg"],
+        "axes.edgecolor": pal["border"],
+        "axes.labelcolor": pal["muted"],
+        "axes.titlecolor": pal["text"],
+        "axes.titlesize": 10.0,
+        "axes.titleweight": "semibold",
+        "axes.labelsize": 9.0,
+        "axes.spines.top": False,
+        "axes.spines.right": False,
+        "xtick.color": pal["muted"],
+        "ytick.color": pal["muted"],
+        "xtick.labelsize": 8.0,
+        "ytick.labelsize": 8.0,
+        "text.color": pal["text"],
+        "grid.color": pal["grid"],
+        "grid.alpha": pal["grid_alpha"],
+        "axes.prop_cycle": matplotlib.cycler(color=pal["chain_colors"]),
+        "savefig.dpi": dpi_int,
+        "savefig.facecolor": pal["paper_bg"],
+        "savefig.edgecolor": "none",
+    }
+
+    has_pp = _has_idata_group(idata, "posterior_predictive")
+    has_obs = _has_idata_group(idata, "observed_data")
+    has_ll = _has_idata_group(idata, "log_likelihood")
+    has_lp = _has_idata_group(idata, "log_prior")
+
+    def _dest(key: str) -> Path:
+        return out_path / f"{prefix}{key}.png"
+
+    with matplotlib.rc_context(rc):
+        # 1. Posterior trace & KDE
+        if selected_vars:
+            before = set(plt.get_fignums())
+            try:
+                n_v = len(selected_vars)
+                axes = az.plot_trace(
+                    idata,
+                    var_names=selected_vars,
+                    compact=True,
+                    legend=False,
+                    figsize=(10.5, max(2.15 * n_v, 3.6)),
+                    plot_kwargs={"linewidth": 1.4},
+                    trace_kwargs={"linewidth": 0.65, "alpha": 0.72},
+                )
+                fig = np.asarray(axes).ravel()[0].figure
+                _style_mpl_axes(fig, pal)
+                fig.suptitle(
+                    "Posterior Trace & Density Diagnostics",
+                    color=pal["text"],
+                    fontsize=12.0,
+                    fontweight="semibold",
+                    y=1.01,
+                )
+                fig.tight_layout()
+                dest = _dest("trace")
+                fig.savefig(dest, dpi=dpi_int, bbox_inches="tight", facecolor=pal["paper_bg"])
+                written["trace"] = dest
+            finally:
+                _close_new_figures(plt, before)
+
+        # 2. Rank uniformity plot
+        if selected_vars:
+            before = set(plt.get_fignums())
+            try:
+                n_v = len(selected_vars)
+                n_rows = max(1, math.ceil(n_v / 2))
+                axes = az.plot_rank(
+                    idata,
+                    var_names=selected_vars,
+                    kind="bars",
+                    colors=pal["chain_colors"],
+                    ref_line_kwargs={"color": pal["muted"], "linestyle": "--", "linewidth": 0.9},
+                    figsize=(10.5, max(2.25 * n_rows, 3.6)),
+                )
+                fig = np.asarray(axes).ravel()[0].figure
+                _style_mpl_axes(fig, pal)
+                fig.suptitle(
+                    "Rank-Normalized Chain Uniformity",
+                    color=pal["text"],
+                    fontsize=12.0,
+                    fontweight="semibold",
+                    y=1.01,
+                )
+                fig.tight_layout()
+                dest = _dest("rank")
+                fig.savefig(dest, dpi=dpi_int, bbox_inches="tight", facecolor=pal["paper_bg"])
+                written["rank"] = dest
+            finally:
+                _close_new_figures(plt, before)
+
+        # 3. Posterior predictive distribution check
+        if has_pp and has_obs:
+            before = set(plt.get_fignums())
+            dest = _dest("posterior_predictive")
+            try:
+                saved = False
+                if azp is not None:
+                    try:
+                        pc = azp.plot_ppc_dist(
+                            idata,
+                            backend="matplotlib",
+                            visuals={
+                                "predictive_dist": {"color": pal["accent"], "alpha": 0.28},
+                                "observed_dist": {"color": pal["text"], "linewidth": 1.9},
+                            },
+                        )
+                        fig = plt.gcf()
+                        if hasattr(pc, "viz") and "figure" in pc.viz:
+                            fig = pc.viz["figure"].item()
+                        _style_mpl_axes(fig, pal)
+                        fig.savefig(
+                            dest, dpi=dpi_int, bbox_inches="tight", facecolor=pal["paper_bg"]
+                        )
+                        saved = True
+                    except (TypeError, ValueError, RuntimeError, KeyError, AttributeError):
+                        _close_new_figures(plt, before)
+                        before = set(plt.get_fignums())
+                if not saved:
+                    obs_var = next(iter(idata.observed_data.data_vars))
+                    obs_vals = np.asarray(idata.observed_data[obs_var].to_numpy(), dtype=float).ravel()
+                    pp_var = (
+                        obs_var
+                        if obs_var in idata.posterior_predictive.data_vars
+                        else next(iter(idata.posterior_predictive.data_vars))
+                    )
+                    pp_vals = np.asarray(
+                        idata.posterior_predictive[pp_var].to_numpy(), dtype=float
+                    ).reshape(-1, obs_vals.size)
+                    pad = max(float(np.std(obs_vals, ddof=1)) * 0.6, 0.5) if obs_vals.size > 1 else 1.0
+                    grid = np.linspace(float(obs_vals.min()) - pad, float(obs_vals.max()) + pad, 200)
+                    fig, ax = plt.subplots(figsize=(7.2, 4.2))
+                    rng = np.random.default_rng(DEFAULT_RANDOM_SEED)
+                    n_show = min(60, pp_vals.shape[0])
+                    idx_draws = rng.choice(pp_vals.shape[0], size=n_show, replace=False)
+                    for i, di in enumerate(idx_draws):
+                        sample = pp_vals[di]
+                        if sample.size >= 4 and float(np.std(sample, ddof=1)) > 0:
+                            kde = scipy_stats.gaussian_kde(sample)
+                            ax.plot(
+                                grid,
+                                kde(grid),
+                                color=pal["accent"],
+                                alpha=0.12,
+                                linewidth=0.9,
+                                label="Posterior predictive" if i == 0 else None,
+                            )
+                    if obs_vals.size >= 4 and float(np.std(obs_vals, ddof=1)) > 0:
+                        obs_kde = scipy_stats.gaussian_kde(obs_vals)
+                        ax.plot(
+                            grid,
+                            obs_kde(grid),
+                            color=pal["text"],
+                            linewidth=2.0,
+                            label="Observed",
+                        )
+                    ax.set_xlabel(obs_var)
+                    ax.set_ylabel("Density")
+                    ax.set_title("Posterior Predictive Density Check")
+                    ax.legend(frameon=False, fontsize=8.5, labelcolor=pal["muted"])
+                    _style_mpl_axes(fig, pal)
+                    fig.savefig(dest, dpi=dpi_int, bbox_inches="tight", facecolor=pal["paper_bg"])
+                written["posterior_predictive"] = dest
+            finally:
+                _close_new_figures(plt, before)
+
+        # 4. LOO-PIT / PPC-PIT ΔECDF calibration check
+        if has_ll and has_pp and has_obs:
+            before = set(plt.get_fignums())
+            dest = _dest("loo_pit")
+            try:
+                obs_var = next(iter(idata.observed_data.data_vars))
+                saved = False
+                if azp is not None and convert_to_datatree is not None:
+                    try:
+                        dt = convert_to_datatree(idata)
+                        pc = azp.plot_ppc_pit(
+                            dt,
+                            var_names=obs_var,
+                            coverage=False,
+                            ci_prob=0.99,
+                            backend="matplotlib",
+                            visuals={
+                                "ecdf_lines": {"color": pal["accent"], "linewidth": 1.8},
+                                "credible_interval": {"color": pal["muted"], "alpha": 0.28},
+                            },
+                        )
+                        fig = plt.gcf()
+                        if hasattr(pc, "viz") and "figure" in pc.viz:
+                            fig = pc.viz["figure"].item()
+                        _style_mpl_axes(fig, pal)
+                        fig.savefig(
+                            dest, dpi=dpi_int, bbox_inches="tight", facecolor=pal["paper_bg"]
+                        )
+                        saved = True
+                    except (TypeError, ValueError, RuntimeError, KeyError, AttributeError):
+                        _close_new_figures(plt, before)
+                        before = set(plt.get_fignums())
+                if not saved and azs is not None and convert_to_datatree is not None:
+                    from arviz_stats.ecdf_utils import difference_ecdf_pit
+
+                    dt = convert_to_datatree(idata)
+                    ds_pit = difference_ecdf_pit(
+                        dt["posterior_predictive"].dataset,
+                        dt["observed_data"].dataset,
+                        ci_prob=0.99,
+                        coverage=False,
+                        n_simulations=1000,
+                    )
+                    x = ds_pit[obs_var].sel(plot_axis="x").to_numpy()
+                    y = ds_pit[obs_var].sel(plot_axis="y").to_numpy()
+                    y_lo = ds_pit[obs_var].sel(plot_axis="y_bottom").to_numpy()
+                    y_hi = ds_pit[obs_var].sel(plot_axis="y_top").to_numpy()
+                    fig, ax = plt.subplots(figsize=(6.8, 4.2))
+                    ax.fill_between(
+                        x, y_lo, y_hi, color=pal["muted"], alpha=0.20, label="99% envelope"
+                    )
+                    ax.axhline(0.0, color=pal["muted"], linestyle="--", linewidth=0.9)
+                    ax.plot(x, y, color=pal["accent"], linewidth=1.8, label="PIT ΔECDF")
+                    ax.set_xlabel("PIT quantile")
+                    ax.set_ylabel("ΔECDF")
+                    ax.set_title(f"PPC-PIT Calibration Check ({obs_var})")
+                    ax.legend(frameon=False, fontsize=8.5, labelcolor=pal["muted"])
+                    _style_mpl_axes(fig, pal)
+                    fig.savefig(dest, dpi=dpi_int, bbox_inches="tight", facecolor=pal["paper_bg"])
+                    saved = True
+                if saved:
+                    written["loo_pit"] = dest
+            finally:
+                _close_new_figures(plt, before)
+
+        # 5. PSIS-LOO Pareto k diagnostic
+        if has_ll:
+            before = set(plt.get_fignums())
+            try:
+                loo = az.loo(idata, pointwise=True)
+                ax = az.plot_khat(
+                    loo,
+                    color=pal["accent"],
+                    show_hlines=True,
+                    show_bins=True,
+                    figsize=(7.6, 4.2),
+                    hlines_kwargs={
+                        "color": [pal["muted"], pal["alert"], pal["alert"]],
+                        "linestyle": [":", "--", "-."],
+                    },
+                )
+                fig = ax.figure
+                ax.set_title("PSIS-LOO Pareto k Diagnostic")
+                _style_mpl_axes(fig, pal)
+                dest = _dest("khat")
+                fig.savefig(dest, dpi=dpi_int, bbox_inches="tight", facecolor=pal["paper_bg"])
+                written["khat"] = dest
+            finally:
+                _close_new_figures(plt, before)
+
+        # 6. Power-scaling prior sensitivity (arviz 0.23.4 + xarray 2026.9.0 compatible)
+        if has_ll and has_lp and selected_vars:
+            before = set(plt.get_fignums())
+            dest = _dest("psense")
+            try:
+                ps_metrics: dict[str, tuple[float, float]] = {}
+                if azs is not None:
+                    try:
+                        ps_df = azs.psense_summary(idata, var_names=selected_vars)
+                        for p_name in selected_vars:
+                            if p_name in ps_df.index:
+                                row = ps_df.loc[p_name]
+                                ps_metrics[p_name] = (float(row["prior"]), float(row["likelihood"]))
+                    except (TypeError, ValueError, RuntimeError, KeyError, AttributeError):
+                        ps_metrics = {}
+
+                saved = False
+                if azp is not None:
+                    try:
+                        pc = azp.plot_psense_dist(idata, var_names=selected_vars, backend="matplotlib")
+                        fig = plt.gcf()
+                        if hasattr(pc, "viz") and "figure" in pc.viz:
+                            fig = pc.viz["figure"].item()
+                        _style_mpl_axes(fig, pal)
+                        fig.savefig(
+                            dest, dpi=dpi_int, bbox_inches="tight", facecolor=pal["paper_bg"]
+                        )
+                        saved = True
+                    except (TypeError, ValueError, RuntimeError, KeyError, AttributeError):
+                        _close_new_figures(plt, before)
+                        before = set(plt.get_fignums())
+
+                if not saved:
+                    lp_total = np.zeros(
+                        (posterior.sizes["chain"], posterior.sizes["draw"]), dtype=float
+                    )
+                    for v in idata.log_prior.data_vars:
+                        arr = np.asarray(idata.log_prior[v].to_numpy(), dtype=float)
+                        if arr.ndim > 2:
+                            arr = arr.reshape(arr.shape[0], arr.shape[1], -1).sum(axis=2)
+                        lp_total += arr
+                    lp_flat = lp_total.ravel()
+
+                    def _psis_weights(log_target: np.ndarray, alpha: float) -> np.ndarray:
+                        lw = (alpha - 1.0) * (log_target - np.max(log_target))
+                        lw = lw - np.max(lw)
+                        try:
+                            lw_s, _ = az.psislw(lw.copy())
+                            w = np.exp(lw_s - np.max(lw_s))
+                        except (ValueError, RuntimeError):
+                            w = np.exp(lw)
+                        w_sum = float(np.sum(w))
+                        if not math.isfinite(w_sum) or w_sum <= 0.0:
+                            return np.full(log_target.size, 1.0 / log_target.size)
+                        return w / w_sum
+
+                    w_lo = _psis_weights(lp_flat, 0.8)
+                    w_base = np.full(lp_flat.size, 1.0 / lp_flat.size)
+                    w_hi = _psis_weights(lp_flat, 1.25)
+
+                    n_v = len(selected_vars)
+                    n_cols = 2
+                    n_rows = max(1, math.ceil(n_v / n_cols))
+                    fig, axes = plt.subplots(
+                        n_rows, n_cols, figsize=(10.4, 2.55 * n_rows), squeeze=False
+                    )
+                    flat_axes = axes.ravel()
+                    for idx, p_name in enumerate(selected_vars):
+                        ax = flat_axes[idx]
+                        vals = np.asarray(posterior[p_name].to_numpy(), dtype=float).ravel()
+                        q_lo, q_hi = np.quantile(vals, [0.005, 0.995])
+                        if not math.isfinite(q_lo) or not math.isfinite(q_hi) or q_lo == q_hi:
+                            q_lo, q_hi = float(vals.min()) - 0.5, float(vals.max()) + 0.5
+                        grid = np.linspace(q_lo, q_hi, 160)
+                        order = np.argsort(vals)
+                        vs = vals[order]
+                        for label, weights, color, ls in (
+                            ("α = 0.8 (weaker prior)", w_lo, pal["accent"], "--"),
+                            ("α = 1.0 (base)", w_base, pal["text"], "-"),
+                            ("α = 1.25 (stronger prior)", w_hi, pal["secondary"], ":"),
+                        ):
+                            cdf = np.interp(grid, vs, np.cumsum(weights[order]))
+                            ax.plot(grid, cdf, label=label, color=color, linestyle=ls, linewidth=1.65)
+                        if p_name in ps_metrics:
+                            p_cjs, l_cjs = ps_metrics[p_name]
+                            ax.set_title(f"{p_name}  (prior CJS={p_cjs:.3f}, lik CJS={l_cjs:.3f})")
+                        else:
+                            ax.set_title(p_name)
+                        ax.set_ylabel("CDF")
+                        ax.set_ylim(-0.02, 1.02)
+                        if idx == 0:
+                            ax.legend(frameon=False, fontsize=7.5, labelcolor=pal["muted"])
+                    for j in range(n_v, flat_axes.size):
+                        flat_axes[j].axis("off")
+                    _style_mpl_axes(fig, pal)
+                    for j in range(n_v, flat_axes.size):
+                        flat_axes[j].grid(False)
+                    fig.suptitle(
+                        "Power-Scaling Prior Sensitivity (α ∈ {0.8, 1.0, 1.25})",
+                        color=pal["text"],
+                        fontsize=12.0,
+                        fontweight="semibold",
+                        y=1.01,
+                    )
+                    fig.tight_layout()
+                    fig.savefig(dest, dpi=dpi_int, bbox_inches="tight", facecolor=pal["paper_bg"])
+                written["psense"] = dest
+            finally:
+                _close_new_figures(plt, before)
+
+    return written
+
+
 __all__ = [
     "DEFAULT_RANDOM_SEED",
     "BayesianBlandAltmanSummary",
     "ParameterSummary",
     "build_bayesian_bland_altman_model",
     "fit_bayesian_bland_altman",
+    "plot_diagnostics",
     "summarize_bayesian_ba",
 ]

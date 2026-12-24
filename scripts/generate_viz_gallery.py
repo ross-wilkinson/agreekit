@@ -231,7 +231,6 @@ const puppeteer = require({json.dumps(str(PUPPETEER_PATH))});
 def main() -> None:
     ba_diff, ba_mean, ba_subj, ba_bayes = _load_ba2007()
     ba_res = ak.bland_altman(ba_diff, ba_subj, k=1.96, confidence=0.95, n_boot=5000, seed=1760)
-    ba_vc = ba_res.components
 
     bidmc = _load_bidmc_sub15()
     b_diff = bidmc["diff"].to_numpy(dtype=float)
@@ -301,8 +300,8 @@ def main() -> None:
         show_contours="auto",
     )
     fig_vc_dark = ak_plots.plot_variance_components(
-        ba_vc,
-        title="Variance Decomposition — Bland & Altman (2007)",
+        None,
+        title="Variance Decomposition — Bland & Altman (2007) · Bayesian 94% HDI",
         unit="",
         theme="dark",
         bayes_summary=ba_bayes,
@@ -330,7 +329,7 @@ def main() -> None:
         "Bland & Altman (2007) · Editorial Paper Light (Bayes 94% HDI)": fig_ba_light,
         "Bland & Altman (2007) · Freq vs. Bayes 94% HDI Bake-Off": fig_ba_compare_dark,
         "PhysioNet BIDMC sub15 · P50/P95 Contours & Wider-Bound KDE": fig_bidmc_dark,
-        "Variance Decomposition · ANOVA vs. Bayesian 94% HDI": fig_vc_dark,
+        "Variance Decomposition · Bayesian 94% HDI": fig_vc_dark,
         "Sadler Variance Function · BIDMC Heteroscedasticity Check": fig_sadler_dark,
         "Aggressor False-Alarm Bounds · Clopper–Pearson 95% Upper Limit": fig_aggr_dark,
     }

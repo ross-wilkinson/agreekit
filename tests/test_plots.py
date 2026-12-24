@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import builtins
+import json
 import re
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -354,29 +356,151 @@ def test_plot_bland_altman_precomputed_ba_and_heavy_tail_badge():
 
 
 @pytest.mark.parametrize("theme_name", ["dark", "light"])
-def test_plot_variance_components_with_and_without_bayes(theme_name):
+def test_plot_variance_components_single_mode_and_compare_freq(theme_name):
     pytest.importorskip("plotly.graph_objects")
     diff, _, subject, _, _ = _sample_ba_data()
     vc = ak.variance_components(diff, subject)
+    bayes = _make_bayes_summary()
+    theme = ak_plots.AGREEKIT_THEMES[theme_name]
 
-    fig = ak_plots.plot_variance_components(vc, unit="mL", theme=theme_name)
-    _assert_valid_figure(fig, theme_name=theme_name)
-    ann_text = " ".join(a.text for a in fig.layout.annotations if a.text)
-    assert "ICC" in ann_text
-    assert "Between-subject" in ann_text
-    assert "Within-subject" in ann_text
-    assert "Describes how total disagreement splits across people (between)" in ann_text
-    assert "repeat measurements (within)." in ann_text
-    assert "recruit more people" not in ann_text
-    assert "collect more repeats" not in ann_text
-
-    fig_bayes = ak_plots.plot_variance_components(
-        vc, unit="mL", theme=theme_name, bayes_summary=_make_bayes_summary()
+    # 1. Single-mode frequentist ANOVA (bayes_summary=None)
+    fig_freq = ak_plots.plot_variance_components(vc, unit="mL", theme=theme_name)
+    _assert_valid_figure(fig_freq, theme_name=theme_name)
+    assert "yaxis3" not in fig_freq.layout.to_plotly_json()
+    assert "Freq ANOVA" in fig_freq.layout.title.text
+    freq_ann = " ".join(a.text for a in fig_freq.layout.annotations if a.text)
+    assert "ICC" in freq_ann
+    assert "EFFECTIVE N" in freq_ann
+    assert "Between-subject" in freq_ann
+    assert "Within-subject" in freq_ann
+    assert "Describes how total disagreement splits across people (between)" in freq_ann
+    assert "repeat measurements (within)." in freq_ann
+    assert "recruit more people" not in freq_ann
+    assert "collect more repeats" not in freq_ann
+    assert "Bayes" not in freq_ann
+    assert not any(
+        getattr(getattr(tr, "marker", None), "symbol", None) == "diamond" for tr in fig_freq.data
     )
-    _assert_valid_figure(fig_bayes, theme_name=theme_name)
-    assert fig_bayes.layout.yaxis3 is not None
-    bayes_ann = " ".join(a.text for a in fig_bayes.layout.annotations if a.text)
-    assert "Bayes" in bayes_ann
+
+    # 2. Single-mode Bayesian (new default compare_freq=False) — works with vc=None AND with vc!
+    fig_bayes_only = ak_plots.plot_variance_components(
+        None, unit="mL", theme=theme_name, bayes_summary=bayes
+    )
+    fig_bayes_with_vc = ak_plots.plot_variance_components(
+        vc, unit="mL", theme=theme_name, bayes_summary=bayes
+    )
+    for fig_b in (fig_bayes_only, fig_bayes_with_vc):
+        _assert_valid_figure(fig_b, theme_name=theme_name)
+        assert "yaxis3" not in fig_b.layout.to_plotly_json()
+        assert "Bayes Normal 94% HDI" in fig_b.layout.title.text
+        b_ann = " ".join(a.text for a in fig_b.layout.annotations if a.text)
+        assert "ANOVA" not in b_ann
+        assert "ANOVA" not in fig_b.layout.title.text
+        assert "SUBJECTS" in b_ann
+        assert "94% HDI [0.71, 0.94]" in b_ann
+        assert "94% HDI [0.740, 1.45]" in b_ann
+        # Stacked bar uses Bayes σ_between² / (σ_between² + σ_within²)
+        expected_share_b = (
+            100.0
+            * (bayes.sigma_between.mean**2)
+            / (bayes.sigma_between.mean**2 + bayes.sigma_within.mean**2)
+        )
+        assert f"{expected_share_b:.1f}%" in b_ann
+        # NO ANOVA diamonds anywhere
+        assert not any(
+            getattr(getattr(tr, "marker", None), "symbol", None) == "diamond" for tr in fig_b.data
+        )
+        # Hovertemplates never mention ANOVA
+        assert all("ANOVA" not in (getattr(tr, "hovertemplate", "") or "") for tr in fig_b.data)
+        assert theme.good not in fig_b.to_json()
+
+    # 3. Opt-in dual bake-off overlay (compare_freq=True)
+    fig_cmp = ak_plots.plot_variance_components(
+        vc, unit="mL", theme=theme_name, bayes_summary=bayes, compare_freq=True
+    )
+    _assert_valid_figure(fig_cmp, theme_name=theme_name)
+    assert fig_cmp.layout.yaxis3 is not None and fig_cmp.layout.yaxis3.overlaying == "y"
+    cmp_ann = " ".join(a.text for a in fig_cmp.layout.annotations if a.text)
+    assert "ANOVA vs. Bayes" in fig_cmp.layout.title.text
+    assert "ANOVA" in cmp_ann and "Bayes" in cmp_ann
+    assert any(
+        getattr(getattr(tr, "marker", None), "symbol", None) == "diamond" for tr in fig_cmp.data
+    )
+
+
+def test_plot_variance_components_validation_errors():
+    pytest.importorskip("plotly.graph_objects")
+    with pytest.raises(ValueError, match="Provide either vc"):
+        ak_plots.plot_variance_components(None)
+    with pytest.raises(ValueError, match="vc is required when compare_freq=True"):
+        ak_plots.plot_variance_components(
+            None, bayes_summary=_make_bayes_summary(), compare_freq=True
+        )
+
+
+@pytest.mark.parametrize("theme_name", ["dark", "light"])
+@pytest.mark.parametrize("u_axis", ["mean", "reference"])
+def test_ba2007_heteroscedastic_loa_and_sadler_pressure_test(theme_name, u_axis):
+    """Pressure-test BA (2007) RV − IC (60 pairs, 12 subjects) across mean and IC axes."""
+    pytest.importorskip("plotly.graph_objects")
+    fixture_path = (
+        Path(__file__).resolve().parents[1]
+        / "reports"
+        / "ba2007-bayesian-workflow"
+        / "ba2007_owv_fixture.json"
+    )
+    raw = json.loads(fixture_path.read_text(encoding="utf-8"))
+    ds = raw["dataset"]
+    rv = np.asarray(ds["rv"], dtype=float)
+    ic = np.asarray(ds["ic"], dtype=float)
+    diff = rv - ic
+    mean = 0.5 * (rv + ic)
+    subject = np.asarray(ds["subjects"], dtype=int)
+    assert diff.size == 60 and np.unique(subject).size == 12
+
+    axis_vals = mean if u_axis == "mean" else ic
+    axis_label = "Mean of RV and IC" if u_axis == "mean" else "Reference IC"
+    theme = ak_plots.AGREEKIT_THEMES[theme_name]
+
+    # Bland-Altman plot across both magnitude axes
+    fig_ba = ak_plots.plot_bland_altman(
+        diff,
+        axis_vals,
+        subject,
+        k=1.96,
+        title=f"BA (2007) RV − IC vs {axis_label}",
+        theme=theme_name,
+        show_marginal=True,
+    )
+    _assert_valid_figure(fig_ba, theme_name=theme_name)
+    for tr in fig_ba.data:
+        if tr.x is not None and len(tr.x) > 0:
+            xs = np.asarray(tr.x, dtype=float)
+            assert np.all(np.isfinite(xs))
+        if tr.y is not None and len(tr.y) > 0:
+            ys = np.asarray(tr.y, dtype=float)
+            assert np.all(np.isfinite(ys))
+
+    # Sadler variance function across both mean and IC reference axes
+    sadler = ak.sadler_bland_altman(ic, rv, subject=subject, model="rocke_lorenzato", u_axis=u_axis)
+    assert sadler.bp_raw.p_value >= 0.05  # non-significant raw BP on BA (2007)
+    fig_sadler = ak_plots.plot_sadler_variance(
+        sadler, axis_vals, diff, x_label=axis_label, theme=theme_name
+    )
+    _assert_valid_figure(fig_sadler, theme_name=theme_name)
+
+    # Non-significant raw BP must be formatted neutrally (NO alert-red warning!)
+    assert "no strong raw heteroscedasticity" in fig_sadler.layout.title.text
+    assert theme.alert.lower() not in fig_sadler.layout.title.text.lower()
+    bp_ann = next(
+        a.text for a in fig_sadler.layout.annotations if a.text and "BREUSCH–PAGAN" in a.text
+    )
+    raw_span = next(line for line in bp_ann.split("<br>") if "<b>Raw:</b>" in line)
+    assert f"color:{theme.text}" in raw_span
+    assert theme.alert.lower() not in raw_span.lower()
+    if u_axis == "mean":
+        assert sadler.bp_normalized.p_value >= 0.05
+        assert theme.alert.lower() not in bp_ann.lower()
 
 
 @pytest.mark.parametrize("theme_name", ["dark", "light"])

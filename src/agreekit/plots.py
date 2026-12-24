@@ -1259,63 +1259,137 @@ def plot_bland_altman(
 
 
 def plot_variance_components(
-    vc: VarianceComponents,
+    vc: VarianceComponents | None = None,
     *,
     title: str = "Variance Components",
     unit: str = "",
     theme: ThemeName = "dark",
     bayes_summary: BayesianBlandAltmanSummary | Mapping[str, Any] | None = None,
+    compare_freq: bool = False,
 ):
     """Visualize within-subject vs. between-subject variance with an ICC callout.
 
-    Top band displays a clean 100% horizontal stacked variance-share bar (with
-    optional Bayesian HDI bracket for ``ICC``). Bottom panel compares exact
-    SDs (``σ_between``, ``σ_within``, ``σ_total``) with optional Bayesian HDI
-    overlay bars.
+    Matches :func:`plot_bland_altman`'s single-mode vs. bake-off contract:
+
+    - ``bayes_summary=None``: frequentist ANOVA only (hero KPIs, stacked share
+      bar, horizontal SD lollipops).
+    - ``bayes_summary=...``, ``compare_freq=False`` (default): Bayesian only
+      (posterior mean ``ICC`` + HDI, ``σ_total`` posterior mean + HDI, stacked
+      share bar from ``σ_between² / (σ_between² + σ_within²)``, horizontal HDI
+      bars with posterior mean dots — no ANOVA diamonds). ``vc`` may be
+      ``None`` in this mode.
+    - ``bayes_summary=...``, ``compare_freq=True``: opt-in side-by-side bake-off
+      overlay comparing ANOVA (``◆``) against Bayesian HDI bars (``●─``).
     """
     go, _, _ = _require_plotly()
     t = _get_theme(theme)
     us = _unit_suffix(unit)
-
-    var_b = float(vc.var_between) if math.isfinite(vc.var_between) else 0.0
-    var_w = float(vc.var_within) if math.isfinite(vc.var_within) else 0.0
-    var_tot = float(vc.var_total) if math.isfinite(vc.var_total) else max(var_b + var_w, 0.0)
-    sd_b = math.sqrt(max(var_b, 0.0))
-    sd_w = math.sqrt(max(var_w, 0.0))
-    sd_tot = math.sqrt(max(var_tot, 0.0))
-    icc = float(vc.icc) if math.isfinite(vc.icc) else float("nan")
-    n_eff = float(vc.n_effective) if math.isfinite(vc.n_effective) else float("nan")
-    unseparable = vc.n_obs == vc.n_subjects
 
     b_icc = _extract_param(bayes_summary, "icc")
     b_sb = _extract_param(bayes_summary, "sigma_between")
     b_sw = _extract_param(bayes_summary, "sigma_within")
     b_st = _extract_param(bayes_summary, "sigma_total")
     has_bayes = b_sb is not None and b_sw is not None and b_st is not None
-    b_family, b_hdi_prob, _ = _extract_bayes_meta(bayes_summary) if (has_bayes or b_icc is not None) else ("", 0.94, None)
+
+    if vc is None and not has_bayes:
+        raise ValueError(
+            "Provide either vc or a bayes_summary containing "
+            "sigma_between, sigma_within, and sigma_total"
+        )
+    if compare_freq and has_bayes and vc is None:
+        raise ValueError("vc is required when compare_freq=True")
+
+    bayes_only = has_bayes and not compare_freq
+    bayes_compare = has_bayes and compare_freq
+    b_family, b_hdi_prob, _ = (
+        _extract_bayes_meta(bayes_summary) if (has_bayes or b_icc is not None) else ("", 0.94, None)
+    )
     hdi_pct = f"{100 * b_hdi_prob:.0f}%"
 
-    share_b = max(0.0, min(1.0, var_b / var_tot)) if var_tot > 0 else 0.0
-    share_w = 1.0 - share_b if var_tot > 0 else 0.0
+    # Extract sample counts without leaking ANOVA statistics into pure Bayesian mode
+    raw_b_n_obs = (
+        bayes_summary.get("n_obs")
+        if isinstance(bayes_summary, Mapping)
+        else getattr(bayes_summary, "n_obs", None)
+    )
+    raw_b_n_subj = (
+        bayes_summary.get("n_subjects")
+        if isinstance(bayes_summary, Mapping)
+        else getattr(bayes_summary, "n_subjects", None)
+    )
+    if bayes_only:
+        n_obs = int(raw_b_n_obs) if raw_b_n_obs is not None else (int(vc.n_obs) if vc is not None else None)
+        n_subjects = (
+            int(raw_b_n_subj)
+            if raw_b_n_subj is not None
+            else (int(vc.n_subjects) if vc is not None else None)
+        )
+        n_eff = float("nan")
+        unseparable = n_obs is not None and n_subjects is not None and n_obs == n_subjects
+    else:
+        assert vc is not None
+        n_obs = int(vc.n_obs)
+        n_subjects = int(vc.n_subjects)
+        n_eff = float(vc.n_effective) if math.isfinite(vc.n_effective) else float("nan")
+        unseparable = n_obs == n_subjects
+
+    if bayes_only:
+        assert b_sb is not None and b_sw is not None and b_st is not None
+        sd_b = float(b_sb["mean"]) if math.isfinite(b_sb["mean"]) else 0.0
+        sd_w = float(b_sw["mean"]) if math.isfinite(b_sw["mean"]) else 0.0
+        sd_tot = float(b_st["mean"]) if math.isfinite(b_st["mean"]) else 0.0
+        var_b = max(sd_b, 0.0) ** 2
+        var_w = max(sd_w, 0.0) ** 2
+        var_tot = var_b + var_w
+        share_b = max(0.0, min(1.0, var_b / var_tot)) if var_tot > 0 else 0.0
+        share_w = 1.0 - share_b if var_tot > 0 else 0.0
+        icc = float(b_icc["mean"]) if (b_icc is not None and math.isfinite(b_icc["mean"])) else share_b
+        show_icc_bracket = b_icc is not None
+    else:
+        assert vc is not None
+        var_b = float(vc.var_between) if math.isfinite(vc.var_between) else 0.0
+        var_w = float(vc.var_within) if math.isfinite(vc.var_within) else 0.0
+        var_tot = float(vc.var_total) if math.isfinite(vc.var_total) else max(var_b + var_w, 0.0)
+        sd_b = math.sqrt(max(var_b, 0.0))
+        sd_w = math.sqrt(max(var_w, 0.0))
+        sd_tot = math.sqrt(max(var_tot, 0.0))
+        icc = float(vc.icc) if math.isfinite(vc.icc) else float("nan")
+        share_b = max(0.0, min(1.0, var_b / var_tot)) if var_tot > 0 else 0.0
+        share_w = 1.0 - share_b if var_tot > 0 else 0.0
+        show_icc_bracket = bayes_compare and b_icc is not None
 
     # Subtitle
-    sub_parts = [f"n = {vc.n_obs:,}", f"{vc.n_subjects:,} subjects"]
-    if math.isfinite(n_eff):
+    sub_parts: list[str] = []
+    if n_obs is not None:
+        sub_parts.append(f"n = {n_obs:,}")
+    if n_subjects is not None:
+        sub_parts.append(f"{n_subjects:,} subjects")
+    if not bayes_only and math.isfinite(n_eff):
         sub_parts.append(f"n_eff = {n_eff:.1f}")
     if unseparable:
         sub_parts.append(_badge_span("1 obs/subject · within unseparable", t.alert, t.alert_band))
-    elif vc.n_subjects < _SMALL_N_THRESHOLD:
-        sub_parts.append(_badge_span(f"N = {vc.n_subjects} < 30", t.alert, t.alert_band))
-    if has_bayes:
+    elif n_subjects is not None and n_subjects < _SMALL_N_THRESHOLD:
+        sub_parts.append(_badge_span(f"N = {n_subjects} < 30", t.alert, t.alert_band))
+    if bayes_only:
+        sub_parts.append(
+            f"<span style='color:{t.secondary};font-weight:500'>"
+            f"Bayes {b_family} {hdi_pct} HDI</span>"
+        )
+    elif bayes_compare:
         sub_parts.append(
             f"<span style='color:{t.secondary};font-weight:500'>"
             f"ANOVA vs. Bayes {b_family} {hdi_pct} HDI</span>"
+        )
+    else:
+        sub_parts.append(
+            f"<span style='color:{t.accent};font-weight:500'>Freq ANOVA</span>"
         )
     subtitle = "  ·  ".join(sub_parts)
 
     fig = go.Figure()
 
     # --- Top axis (x2, y2): 100% stacked variance share bar ---
+    share_prefix = "Bayes " if bayes_only else ""
     fig.add_trace(
         go.Bar(
             x=[share_b * 100.0],
@@ -1325,7 +1399,7 @@ def plot_variance_components(
             yaxis="y2",
             marker={"color": t.accent, "line": {"color": t.paper_bg, "width": 1.5}},
             hovertemplate=(
-                "<b>Between-subject variance</b><br>"
+                f"<b>Between-subject variance ({share_prefix}mean share)</b><br>"
                 f"Share: {100 * share_b:.1f}%<br>"
                 f"SD: {_fmt_num(sd_b)}{us}  ·  Var: {_fmt_num(var_b)}<extra></extra>"
             ),
@@ -1341,7 +1415,7 @@ def plot_variance_components(
             yaxis="y2",
             marker={"color": t.secondary, "line": {"color": t.paper_bg, "width": 1.5}},
             hovertemplate=(
-                "<b>Within-subject variance</b><br>"
+                f"<b>Within-subject variance ({share_prefix}mean share)</b><br>"
                 f"Share: {100 * share_w:.1f}%<br>"
                 f"SD: {_fmt_num(sd_w)}{us}  ·  Var: {_fmt_num(var_w)}<extra></extra>"
             ),
@@ -1350,7 +1424,8 @@ def plot_variance_components(
     )
 
     # Overlay Bayesian ICC HDI bracket directly along stacked bar
-    if b_icc is not None:
+    if show_icc_bracket:
+        assert b_icc is not None
         icc_lo = b_icc["hdi_low"] * 100.0
         icc_hi = b_icc["hdi_high"] * 100.0
         icc_mu = b_icc["mean"] * 100.0
@@ -1391,7 +1466,7 @@ def plot_variance_components(
                 yaxis="y2",
                 mode="markers",
                 marker={
-                    "symbol": "diamond",
+                    "symbol": "circle",
                     "size": 8.5,
                     "color": t.text,
                     "line": {"color": t.paper_bg, "width": 1.1},
@@ -1403,19 +1478,22 @@ def plot_variance_components(
 
     # --- Bottom axis (x, y): SD component comparison ---
     labels = ["Total SD", "Within-subject SD", "Between-subject SD"]
+    comp_colors = [t.text, t.secondary, t.accent]
     anova_vals = [sd_tot, sd_w, sd_b]
-    anova_colors = [t.text, t.secondary, t.accent]
     bayes_items = [b_st, b_sw, b_sb]
 
-    x_max_cand = max(anova_vals) if anova_vals else 1.0
-    if has_bayes:
-        for bi in bayes_items:
-            if bi is not None:
-                x_max_cand = max(x_max_cand, bi["hdi_high"])
+    if bayes_only:
+        x_max_cand = max((bi["hdi_high"] for bi in bayes_items if bi is not None), default=1.0)
+    else:
+        x_max_cand = max(anova_vals) if anova_vals else 1.0
+        if bayes_compare:
+            for bi in bayes_items:
+                if bi is not None:
+                    x_max_cand = max(x_max_cand, bi["hdi_high"])
     sd_xmax = max(x_max_cand * 1.16, 1e-6)
 
     # Subtle baseline track bars for crisp horizontal readability
-    for lbl, val, col in zip(labels, anova_vals, anova_colors):
+    for lbl, val, col, bi in zip(labels, anova_vals, comp_colors, bayes_items):
         fig.add_trace(
             go.Bar(
                 x=[sd_xmax],
@@ -1427,8 +1505,40 @@ def plot_variance_components(
                 showlegend=False,
             )
         )
-        if not has_bayes:
-            # Clean lollipop stem + marker for ANOVA SD
+        if bayes_only and bi is not None:
+            # Horizontal 94% HDI bar in component accent + posterior mean circle dot
+            fig.add_trace(
+                go.Scatter(
+                    x=[bi["hdi_low"], bi["hdi_high"]],
+                    y=[lbl, lbl],
+                    mode="lines",
+                    line={"color": col, "width": 5.4},
+                    hoverinfo="skip",
+                    showlegend=False,
+                )
+            )
+            fig.add_trace(
+                go.Scatter(
+                    x=[bi["mean"]],
+                    y=[lbl],
+                    mode="markers",
+                    marker={
+                        "size": 11,
+                        "color": col,
+                        "symbol": "circle",
+                        "line": {"color": t.paper_bg, "width": 1.6},
+                    },
+                    customdata=[[lbl, bi["hdi_low"], bi["hdi_high"]]],
+                    hovertemplate=(
+                        f"<b>%{{customdata[0]}} (Bayes {hdi_pct} HDI)</b><br>"
+                        f"Posterior mean: %{{x:.3f}}{us}<br>"
+                        f"HDI: [%{{customdata[1]:.3f}}, %{{customdata[2]:.3f}}]{us}<extra></extra>"
+                    ),
+                    showlegend=False,
+                )
+            )
+        elif not bayes_compare:
+            # Clean lollipop stem + marker for frequentist ANOVA SD
             fig.add_trace(
                 go.Scatter(
                     x=[0.0, val],
@@ -1440,35 +1550,34 @@ def plot_variance_components(
                 )
             )
 
-    # ANOVA point markers
-    fig.add_trace(
-        go.Scatter(
-            x=anova_vals,
-            y=labels,
-            mode="markers",
-            marker={
-                "size": 12 if not has_bayes else 10,
-                "color": anova_colors,
-                "symbol": "circle" if not has_bayes else "diamond",
-                "line": {"color": t.paper_bg, "width": 1.6},
-            },
-            hovertemplate=(
-                "<b>%{y} (ANOVA)</b><br>"
-                f"SD: %{{x:.3f}}{us}<extra></extra>"
-            ),
-            showlegend=False,
+    if not bayes_only:
+        # ANOVA point markers (diamond strictly in opt-in compare_freq=True bake-off)
+        fig.add_trace(
+            go.Scatter(
+                x=anova_vals,
+                y=labels,
+                mode="markers",
+                marker={
+                    "size": 12 if not bayes_compare else 10,
+                    "color": comp_colors,
+                    "symbol": "circle" if not bayes_compare else "diamond",
+                    "line": {"color": t.paper_bg, "width": 1.6},
+                },
+                hovertemplate=(
+                    "<b>%{y} (ANOVA)</b><br>"
+                    f"SD: %{{x:.3f}}{us}<extra></extra>"
+                ),
+                showlegend=False,
+            )
         )
-    )
 
-    # Bayesian 94% HDI overlay bars (shifted slightly vertically for crystal separation)
-    if has_bayes:
+    # Bayesian HDI overlay bars (opt-in compare_freq=True; shifted vertically for separation)
+    if bayes_compare:
         y_num = {"Total SD": 0, "Within-subject SD": 1, "Between-subject SD": 2}
         for lbl, bi in zip(labels, bayes_items):
             if bi is None:
                 continue
             y_pos = y_num[lbl] - 0.24
-            # Use yaxis3 numeric overlay? Even cleaner: draw via shapes in yref="y" numeric coords
-            # Actually Plotly accepts numeric coords on categorical axes OR simple numeric y axis!
             fig.add_trace(
                 go.Scatter(
                     x=[bi["hdi_low"], bi["hdi_high"]],
@@ -1489,6 +1598,7 @@ def plot_variance_components(
                     marker={
                         "size": 8.5,
                         "color": t.secondary,
+                        "symbol": "circle",
                         "line": {"color": t.paper_bg, "width": 1.3},
                     },
                     customdata=[[lbl, bi["hdi_low"], bi["hdi_high"]]],
@@ -1504,11 +1614,50 @@ def plot_variance_components(
     # Annotations: hero KPI row + stacked bar direct labels + right-edge SD readouts
     annotations: list[dict[str, Any]] = []
 
-    # Hero KPI strip (y > 0.78 in paper coords)
     icc_str = f"{icc:.2f}" if math.isfinite(icc) else "n/a"
-    icc_sub = f"between-subject share ({100 * icc:.1f}%)" if math.isfinite(icc) else "undefined"
-    if b_icc is not None:
-        icc_sub += f"  ·  Bayes [{b_icc['hdi_low']:.2f}, {b_icc['hdi_high']:.2f}]"
+    if bayes_only and b_icc is not None:
+        icc_sub = (
+            f"<span style='color:{t.secondary}'>"
+            f"{hdi_pct} HDI [{b_icc['hdi_low']:.2f}, {b_icc['hdi_high']:.2f}]</span>"
+        )
+    else:
+        icc_sub = f"between-subject share ({100 * icc:.1f}%)" if math.isfinite(icc) else "undefined"
+        if bayes_compare and b_icc is not None:
+            icc_sub += f"  ·  Bayes [{b_icc['hdi_low']:.2f}, {b_icc['hdi_high']:.2f}]"
+
+    if bayes_only:
+        assert b_st is not None
+        kpi2_html = (
+            f"<span style='font-size:26px;font-weight:600;color:{t.text}'>"
+            f"{_fmt_num(b_st['mean'])}{us}</span>"
+            f"<br><span style='font-size:10.5px;color:{t.secondary}'>"
+            f"{hdi_pct} HDI [{_fmt_num(b_st['hdi_low'])}, {_fmt_num(b_st['hdi_high'])}]</span>"
+        )
+        kpi3_label = "SUBJECTS"
+        subj_str = f"{n_subjects:,}" if n_subjects is not None else "n/a"
+        obs_tail = (
+            f"<span style='font-size:11.5px;color:{t.muted}'> / {n_obs:,} obs</span>"
+            if n_obs is not None
+            else ""
+        )
+        kpi3_html = (
+            f"<span style='font-size:26px;font-weight:600;color:{t.text}'>{subj_str}</span>"
+            f"{obs_tail}"
+        )
+    else:
+        kpi2_html = (
+            f"<span style='font-size:26px;font-weight:600;color:{t.text}'>"
+            f"{_fmt_num(sd_tot)}{us}</span>"
+        )
+        kpi3_label = "EFFECTIVE N"
+        kpi3_html = (
+            f"<span style='font-size:26px;font-weight:600;color:{t.text}'>"
+            f"{f'{n_eff:.1f}' if math.isfinite(n_eff) else 'n/a'}</span>"
+            f"<span style='font-size:11.5px;color:{t.muted}'> / {n_obs}</span>"
+        )
+
+    kpi2_x = 0.56 if bayes_only else 0.62
+    kpi3_x = 0.81 if bayes_only else 0.84
 
     # Split label and hero value into separate annotations so mixed font sizes never collide.
     annotations.extend(
@@ -1516,7 +1665,7 @@ def plot_variance_components(
             {
                 "x": 0.0,
                 "xref": "paper",
-                "y": 0.925,
+                "y": 0.935,
                 "yref": "paper",
                 "xanchor": "left",
                 "yanchor": "bottom",
@@ -1527,7 +1676,7 @@ def plot_variance_components(
             {
                 "x": 0.0,
                 "xref": "paper",
-                "y": 0.910,
+                "y": 0.920,
                 "yref": "paper",
                 "xanchor": "left",
                 "yanchor": "top",
@@ -1540,9 +1689,9 @@ def plot_variance_components(
                 "font": {"family": FONT_STACK},
             },
             {
-                "x": 0.62,
+                "x": kpi2_x,
                 "xref": "paper",
-                "y": 0.925,
+                "y": 0.935,
                 "yref": "paper",
                 "xanchor": "left",
                 "yanchor": "bottom",
@@ -1551,43 +1700,36 @@ def plot_variance_components(
                 "font": {"family": FONT_STACK, "size": 10.5, "color": t.muted},
             },
             {
-                "x": 0.62,
+                "x": kpi2_x,
                 "xref": "paper",
-                "y": 0.910,
+                "y": 0.920,
                 "yref": "paper",
                 "xanchor": "left",
                 "yanchor": "top",
-                "text": (
-                    f"<span style='font-size:26px;font-weight:600;color:{t.text}'>"
-                    f"{_fmt_num(sd_tot)}{us}</span>"
-                ),
+                "text": kpi2_html,
                 "align": "left",
                 "showarrow": False,
                 "font": {"family": FONT_STACK},
             },
             {
-                "x": 0.84,
+                "x": kpi3_x,
                 "xref": "paper",
-                "y": 0.925,
+                "y": 0.935,
                 "yref": "paper",
                 "xanchor": "left",
                 "yanchor": "bottom",
-                "text": "EFFECTIVE N",
+                "text": kpi3_label,
                 "showarrow": False,
                 "font": {"family": FONT_STACK, "size": 10.5, "color": t.muted},
             },
             {
-                "x": 0.84,
+                "x": kpi3_x,
                 "xref": "paper",
-                "y": 0.910,
+                "y": 0.920,
                 "yref": "paper",
                 "xanchor": "left",
                 "yanchor": "top",
-                "text": (
-                    f"<span style='font-size:26px;font-weight:600;color:{t.text}'>"
-                    f"{f'{n_eff:.1f}' if math.isfinite(n_eff) else 'n/a'}</span>"
-                    f"<span style='font-size:11.5px;color:{t.muted}'> / {vc.n_obs}</span>"
-                ),
+                "text": kpi3_html,
                 "align": "left",
                 "showarrow": False,
                 "font": {"family": FONT_STACK},
@@ -1596,6 +1738,13 @@ def plot_variance_components(
     )
 
     # Stacked bar section label, practical takeaway hint & direct percentage labels
+    bracket_key = ""
+    if show_icc_bracket:
+        bracket_lbl = f"ICC {hdi_pct} HDI" if bayes_only else f"Bayes ICC {hdi_pct} HDI"
+        bracket_key = (
+            f"  &nbsp;&nbsp;&nbsp;  <span style='color:{t.text};font-size:10.5px'>"
+            f"●─┤ {bracket_lbl}</span>"
+        )
     annotations.append(
         {
             "x": 0.0,
@@ -1609,12 +1758,7 @@ def plot_variance_components(
                 f"{100 * share_b:.1f}%  &nbsp;&nbsp;&nbsp;  "
                 f"<span style='color:{t.secondary};font-weight:600'>■ Within-subject</span> "
                 f"{100 * share_w:.1f}%"
-                + (
-                    f"  &nbsp;&nbsp;&nbsp;  <span style='color:{t.text};font-size:10.5px'>"
-                    f"◆─┤ Bayes ICC {hdi_pct} HDI</span>"
-                    if b_icc is not None
-                    else ""
-                )
+                + bracket_key
             ),
             "showarrow": False,
             "font": {"family": FONT_STACK, "size": 11.5, "color": t.muted},
@@ -1638,8 +1782,8 @@ def plot_variance_components(
     )
 
     # Inside-bar labels when segment is wide enough and clear of the Bayes HDI bracket
-    b_lo_pct = b_icc["hdi_low"] * 100.0 if b_icc is not None else float("inf")
-    b_hi_pct = b_icc["hdi_high"] * 100.0 if b_icc is not None else float("-inf")
+    b_lo_pct = b_icc["hdi_low"] * 100.0 if show_icc_bracket and b_icc is not None else float("inf")
+    b_hi_pct = b_icc["hdi_high"] * 100.0 if show_icc_bracket and b_icc is not None else float("-inf")
     b_label_x = share_b * 50.0
     if share_b >= 0.16 and not (b_lo_pct - 6.0 <= b_label_x <= b_hi_pct + 6.0):
         annotations.append(
@@ -1668,6 +1812,18 @@ def plot_variance_components(
         )
 
     # Section title for SD panel
+    if bayes_only:
+        sd_key_suffix = (
+            f"   <span style='color:{t.muted};font-weight:400'>·   "
+            f"●─ Posterior mean &amp; {hdi_pct} HDI</span>"
+        )
+    elif bayes_compare:
+        sd_key_suffix = (
+            f"   <span style='color:{t.muted};font-weight:400'>·   "
+            f"◆ ANOVA   <span style='color:{t.secondary}'>●─</span> Bayes {hdi_pct} HDI</span>"
+        )
+    else:
+        sd_key_suffix = ""
     annotations.append(
         {
             "x": 0.0,
@@ -1676,15 +1832,7 @@ def plot_variance_components(
             "yref": "paper",
             "xanchor": "left",
             "yanchor": "bottom",
-            "text": (
-                "STANDARD DEVIATION COMPONENTS"
-                + (
-                    f"   <span style='color:{t.muted};font-weight:400'>·   "
-                    f"◆ ANOVA   <span style='color:{t.secondary}'>●─</span> Bayes {hdi_pct} HDI</span>"
-                    if has_bayes
-                    else ""
-                )
-            ),
+            "text": "STANDARD DEVIATION COMPONENTS" + sd_key_suffix,
             "showarrow": False,
             "font": {"family": FONT_STACK, "size": 11, "color": t.muted},
         }
@@ -1692,7 +1840,13 @@ def plot_variance_components(
 
     # Right-edge exact SD readouts
     for lbl, val, bi in zip(labels, anova_vals, bayes_items):
-        if has_bayes and bi is not None:
+        if bayes_only and bi is not None:
+            txt = (
+                f"<b>{_fmt_num(bi['mean'])}{us}</b>"
+                f"<br><span style='color:{t.secondary};font-size:10px'>"
+                f"{hdi_pct} HDI [{_fmt_num(bi['hdi_low'])}, {_fmt_num(bi['hdi_high'])}]</span>"
+            )
+        elif bayes_compare and bi is not None:
             txt = (
                 f"<b>{_fmt_num(val)}{us}</b>"
                 f"<br><span style='color:{t.secondary};font-size:10px'>"
@@ -1730,8 +1884,8 @@ def plot_variance_components(
             "x0": 0.0,
             "x1": 1.0,
             "xref": "paper",
-            "y0": 0.774,
-            "y1": 0.774,
+            "y0": 0.768,
+            "y1": 0.768,
             "yref": "paper",
             "line": {"color": t.border, "width": 1},
         }
@@ -1770,7 +1924,7 @@ def plot_variance_components(
     layout["xaxis"] = x_cfg
     layout["yaxis"] = y_cfg
 
-    if has_bayes:
+    if bayes_compare:
         layout["yaxis3"] = {
             "domain": [0.025, 0.460],
             "overlaying": "y",
