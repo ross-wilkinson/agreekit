@@ -741,10 +741,12 @@ def _make_coverage_plot(summary_df: pd.DataFrame, out_path: Path) -> None:
     plt.rcParams.update(
         {
             "font.family": "DejaVu Sans",
-            "font.size": 9.5,
-            "axes.titlesize": 10.5,
+            "font.size": 10.5,
+            "axes.titlesize": 11.5,
             "axes.titleweight": "bold",
-            "axes.labelsize": 9.5,
+            "axes.labelsize": 10.5,
+            "xtick.labelsize": 9.8,
+            "ytick.labelsize": 9.8,
             "axes.spines.top": False,
             "axes.spines.right": False,
             "axes.grid": True,
@@ -819,7 +821,7 @@ def _make_coverage_plot(summary_df: pd.DataFrame, out_path: Path) -> None:
         "freq_naive": 0.14,
     }
 
-    fig, axes = plt.subplots(4, 3, figsize=(14.5, 12.6), dpi=180, sharex=True)
+    fig, axes = plt.subplots(4, 3, figsize=(15.0, 13.2), dpi=300, sharex=True)
 
     # Top 2x3: Empirical Coverage (%)
     for idx, p in enumerate(PARAMS):
@@ -896,7 +898,7 @@ def _make_coverage_plot(summary_df: pd.DataFrame, out_path: Path) -> None:
         "Case Study 1: Small-N & Unbalanced Repeated-Measures Coverage Audit",
         ha="center",
         va="top",
-        fontsize=14.5,
+        fontsize=15.5,
         fontweight="bold",
         color="#111827",
     )
@@ -907,7 +909,7 @@ def _make_coverage_plot(summary_df: pd.DataFrame, out_path: Path) -> None:
         f"R = {N_REPS} datasets/N (error bars ±1 MC SE)  |  mᵢ ~ Discrete Uniform[2..7]",
         ha="center",
         va="top",
-        fontsize=10.0,
+        fontsize=10.8,
         color="#374151",
     )
 
@@ -926,7 +928,7 @@ def _make_coverage_plot(summary_df: pd.DataFrame, out_path: Path) -> None:
         loc="upper center",
         bbox_to_anchor=(0.5, 0.922),
         ncol=4,
-        fontsize=9.2,
+        fontsize=10.0,
     )
 
     fig.text(
@@ -936,7 +938,7 @@ def _make_coverage_plot(summary_df: pd.DataFrame, out_path: Path) -> None:
         rotation=90,
         va="center",
         ha="center",
-        fontsize=8.8,
+        fontsize=9.8,
         fontweight="bold",
         color="#4B5563",
     )
@@ -947,12 +949,12 @@ def _make_coverage_plot(summary_df: pd.DataFrame, out_path: Path) -> None:
         rotation=90,
         va="center",
         ha="center",
-        fontsize=8.8,
+        fontsize=9.8,
         fontweight="bold",
         color="#4B5563",
     )
 
-    fig.tight_layout(rect=[0.028, 0.012, 0.995, 0.875])
+    fig.tight_layout(rect=[0.028, 0.012, 0.995, 0.872])
     # Draw subtle horizontal separator between coverage block (rows 0-1) and width block (rows 2-3).
     y_sep = 0.5 * (axes[1, 0].get_position().y0 + axes[2, 0].get_position().y1) + 0.008
     fig.add_artist(
@@ -966,7 +968,7 @@ def _make_coverage_plot(summary_df: pd.DataFrame, out_path: Path) -> None:
         )
     )
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(out_path, dpi=180)
+    fig.savefig(out_path, dpi=300)
     plt.close(fig)
     print(f"[Plot] Saved {out_path}")
 

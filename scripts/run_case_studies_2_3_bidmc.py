@@ -1223,6 +1223,130 @@ def _compute_loc_scale_grid_curves(
     }
 
 
+MODEL_STYLES = {
+    "normal": ("#dc2626", "-", "Normal (homoscedastic)"),
+    "student_t": ("#059669", "--", "Student-t (homoscedastic)"),
+    "loc_scale_student_t": ("#2563eb", "-", "Location-Scale Student-t"),
+}
+
+
+def _plot_model_comparison(
+    compare_df: pd.DataFrame,
+    diag_map: dict[str, dict[str, Any]],
+    loo_pit_map: dict[str, dict[str, Any]],
+    out_dir: Path,
+) -> None:
+    """Plot PSIS-LOO predictive accuracy and LOO-PIT ΔECDF calibration at 300 DPI."""
+    plt.rcParams.update(
+        {
+            "font.family": "DejaVu Sans",
+            "font.size": 10.5,
+            "axes.titlesize": 12.0,
+            "axes.titleweight": "bold",
+            "axes.labelsize": 10.5,
+            "xtick.labelsize": 10.0,
+            "ytick.labelsize": 10.0,
+        }
+    )
+
+    ref_pit = loo_pit_map["normal"]
+    fig, axes = plt.subplots(1, 2, figsize=(13.4, 5.6), dpi=300)
+
+    # Left: ELPD_LOO comparison
+    ax = axes[0]
+    order = list(compare_df.index)
+    ys = np.arange(len(order))[::-1]
+    x_lows = []
+    x_highs = []
+    for y_pos, name in zip(ys, order):
+        r = compare_df.loc[name]
+        color, _, _ = MODEL_STYLES[name]
+        pk_max = diag_map[name]["loo"]["pareto_k"]["max"]
+        pk_bad = diag_map[name]["loo"]["pareto_k"]["n_bad"]
+        elpd = float(r["elpd_loo"])
+        se = float(r["se"])
+        x_lows.append(elpd - se)
+        x_highs.append(elpd + se)
+        ax.errorbar(
+            elpd,
+            y_pos,
+            xerr=se,
+            fmt="o",
+            color=color,
+            markersize=8.5,
+            capsize=4.5,
+            linewidth=2.3,
+            zorder=3,
+        )
+        txt = (
+            f"ELPD={elpd:.0f} (±{se:.0f})\n"
+            f"w={r['weight']:.2f} | max k={pk_max:.2f} (n>0.7: {pk_bad})"
+        )
+        ax.annotate(
+            txt,
+            (elpd, y_pos),
+            xytext=(0, 12),
+            textcoords="offset points",
+            ha="center",
+            fontsize=8.6,
+            color="#0f172a",
+        )
+    span = max(x_highs) - min(x_lows)
+    ax.set_xlim(min(x_lows) - 0.16 * span, max(x_highs) + 0.30 * span)
+    ax.set_yticks(ys)
+    ax.set_yticklabels([MODEL_STYLES[n][2] for n in order], fontsize=10.0)
+    ax.set_xlabel("ELPD-LOO (higher / less negative is better)")
+    ax.set_title("PSIS-LOO Predictive Accuracy (±1 SE)")
+    ax.set_ylim(-0.55, len(order) - 0.10)
+    ax.grid(axis="x", alpha=0.25)
+
+    # Right: LOO-PIT ΔECDF
+    ax = axes[1]
+    ax.fill_between(
+        ref_pit["grid"],
+        ref_pit["delta_lb"],
+        ref_pit["delta_ub"],
+        color="#cbd5e1",
+        alpha=0.55,
+        label="99% uniform band",
+    )
+    ax.axhline(0.0, color="#475569", linestyle=":", linewidth=1.2)
+    for name, (color, ls, label) in MODEL_STYLES.items():
+        d = loo_pit_map[name]
+        status = "PASS" if d["inside_99_band"] else "FAIL"
+        ax.plot(
+            d["grid"],
+            d["delta"],
+            color=color,
+            linestyle=ls,
+            linewidth=2.2,
+            label=f"{label} [{status}, max|Δ|={d['max_abs_delta']:.3f}]",
+        )
+    ax.set_xlabel("LOO-PIT Probability")
+    ax.set_ylabel("ΔECDF = ECDF(PIT) − p")
+    ax.set_title("LOO-PIT ΔECDF (Same 1,740 Observations)")
+    ax.grid(alpha=0.25)
+    ax.legend(
+        frameon=True,
+        facecolor="white",
+        edgecolor="#cbd5e1",
+        fontsize=8.8,
+        loc="upper center",
+        bbox_to_anchor=(0.5, -0.18),
+        ncol=1,
+    )
+
+    fig.suptitle(
+        "Model Comparison: Out-of-Sample ELPD-LOO & LOO-PIT Calibration",
+        fontsize=13.5,
+        fontweight="bold",
+        y=0.98,
+    )
+    fig.tight_layout(rect=(0, 0.02, 1, 0.94))
+    fig.savefig(out_dir / "model_comparison.png", dpi=300, bbox_inches="tight")
+    plt.close(fig)
+
+
 def _generate_hero_plots(
     sub15: pd.DataFrame,
     freq15: dict[str, Any],
@@ -1429,84 +1553,7 @@ def _generate_hero_plots(
     # ------------------------------------------------------------------
     # 3. model_comparison.png (ELPD_LOO + LOO-PIT ΔECDF side-by-side!)
     # ------------------------------------------------------------------
-    fig, axes = plt.subplots(1, 2, figsize=(12.2, 4.7))
-
-    # Left: ELPD_LOO comparison
-    ax = axes[0]
-    order = list(compare_df.index)
-    ys = np.arange(len(order))[::-1]
-    for y_pos, name in zip(ys, order):
-        r = compare_df.loc[name]
-        color, _, label = model_styles[name]
-        pk_max = diag_map[name]["loo"]["pareto_k"]["max"]
-        pk_bad = diag_map[name]["loo"]["pareto_k"]["n_bad"]
-        ax.errorbar(
-            float(r["elpd_loo"]),
-            y_pos,
-            xerr=float(r["se"]),
-            fmt="o",
-            color=color,
-            markersize=8,
-            capsize=4,
-            linewidth=2.2,
-            zorder=3,
-        )
-        txt = (
-            f"ELPD={r['elpd_loo']:.0f} (±{r['se']:.0f})\n"
-            f"w={r['weight']:.2f} | max k={pk_max:.2f} (n>0.7: {pk_bad})"
-        )
-        ax.annotate(
-            txt,
-            (float(r["elpd_loo"]), y_pos),
-            xytext=(0, 11),
-            textcoords="offset points",
-            ha="center",
-            fontsize=7.6,
-            color="#0f172a",
-        )
-    ax.set_yticks(ys)
-    ax.set_yticklabels([model_styles[n][2] for n in order], fontsize=8.8)
-    ax.set_xlabel("ELPD-LOO (higher / less negative is better)")
-    ax.set_title("PSIS-LOO Predictive Accuracy (±1 SE)")
-    ax.set_ylim(-0.55, len(order) - 0.15)
-    ax.grid(axis="x", alpha=0.25)
-
-    # Right: LOO-PIT ΔECDF
-    ax = axes[1]
-    ax.fill_between(
-        ref_pit["grid"],
-        ref_pit["delta_lb"],
-        ref_pit["delta_ub"],
-        color="#cbd5e1",
-        alpha=0.55,
-        label="99% uniform band",
-    )
-    ax.axhline(0.0, color="#475569", linestyle=":", linewidth=1.2)
-    for name, (color, ls, label) in model_styles.items():
-        d = loo_pit_map[name]
-        status = "PASS" if d["inside_99_band"] else "FAIL"
-        ax.plot(
-            d["grid"],
-            d["delta"],
-            color=color,
-            linestyle=ls,
-            linewidth=2.0,
-            label=f"{label} [{status}, max|Δ|={d['max_abs_delta']:.3f}]",
-        )
-    ax.set_xlabel("LOO-PIT Probability")
-    ax.set_ylabel("ΔECDF = ECDF(PIT) − p")
-    ax.set_title("LOO-PIT ΔECDF (Same 1,740 Observations)")
-    ax.legend(frameon=False, fontsize=7.8, loc="best")
-    ax.grid(alpha=0.25)
-
-    fig.suptitle(
-        "Model Comparison: Out-of-Sample ELPD-LOO & LOO-PIT Calibration",
-        fontsize=12,
-        fontweight="bold",
-    )
-    fig.tight_layout(rect=(0, 0, 1, 0.94))
-    fig.savefig(out_dir / "model_comparison.png", dpi=150, bbox_inches="tight")
-    plt.close(fig)
+    _plot_model_comparison(compare_df, diag_map, loo_pit_map, out_dir)
 
     # ------------------------------------------------------------------
     # 4. heteroscedasticity_fit.png (Case Study 2 Hero — 3 panels!)
@@ -2100,6 +2147,25 @@ On real PhysioNet **BIDMC v1.0.0** photoplethysmogram-derived pulse rate vs. ECG
 
 def main() -> None:
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    if "--replot-model-comparison" in sys.argv[1:]:
+        compare_df = pd.read_csv(OUTPUT_DIR / "compare.csv", index_col=0)
+        summary_data = json.loads((OUTPUT_DIR / "comparison_summary.json").read_text(encoding="utf-8"))
+        diag_map = {
+            key: {"loo": summary_data["bayesian_sub15"][key]["loo"]}
+            for key in ("normal", "student_t", "loc_scale_student_t")
+        }
+        pit_seeds = _spawn_seeds(RANDOM_SEED + 313, 3)
+        loo_pit_map = {
+            key: _compute_loo_pit_ecdf(
+                az.from_netcdf(OUTPUT_DIR / key / "inference_data.nc"),
+                seed=pit_seeds[idx],
+            )
+            for idx, key in enumerate(("normal", "student_t", "loc_scale_student_t"))
+        }
+        _plot_model_comparison(compare_df, diag_map, loo_pit_map, OUTPUT_DIR)
+        print(f"Regenerated {OUTPUT_DIR / 'model_comparison.png'} from cached outputs.")
+        return
+
     seeds = _spawn_seeds(RANDOM_SEED, 9)
     (
         seed_ba15,
