@@ -116,11 +116,11 @@ def test_theme_alert_red_tokens():
         assert th.good != th.secondary
         assert th.good != th.accent
         assert th.good != th.alert
-    # Raised CI / HDI band opacity for clear readability
-    assert 0.24 <= _extract_rgba_alpha(dark.accent_band) <= 0.28
-    assert 0.24 <= _extract_rgba_alpha(dark.secondary_band) <= 0.28
-    assert 0.18 <= _extract_rgba_alpha(light.accent_band) <= 0.22
-    assert 0.18 <= _extract_rgba_alpha(light.secondary_band) <= 0.22
+    # Soft CI / HDI band opacity so overlapping layers breathe cleanly
+    assert 0.13 <= _extract_rgba_alpha(dark.accent_band) <= 0.17
+    assert 0.13 <= _extract_rgba_alpha(dark.secondary_band) <= 0.17
+    assert 0.10 <= _extract_rgba_alpha(light.accent_band) <= 0.14
+    assert 0.10 <= _extract_rgba_alpha(light.secondary_band) <= 0.14
 
 
 @pytest.mark.parametrize("theme_name", ["dark", "light"])

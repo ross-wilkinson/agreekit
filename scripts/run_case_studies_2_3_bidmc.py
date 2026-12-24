@@ -1224,9 +1224,9 @@ def _compute_loc_scale_grid_curves(
 
 
 MODEL_STYLES = {
-    "normal": ("#dc2626", "-", "Normal (homoscedastic)"),
-    "student_t": ("#059669", "--", "Student-t (homoscedastic)"),
-    "loc_scale_student_t": ("#2563eb", "-", "Location-Scale Student-t"),
+    "normal": ("#D95F02", "-", "Normal (homoscedastic)"),
+    "student_t": ("#1B9E77", "--", "Student-t (homoscedastic)"),
+    "loc_scale_student_t": ("#7570B3", "-", "Location-Scale Student-t"),
 }
 
 

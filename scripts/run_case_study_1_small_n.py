@@ -779,7 +779,7 @@ def _make_coverage_plot(summary_df: pd.DataFrame, out_path: Path) -> None:
         },
         "bayes_normal_hdi94": {
             "label": "Bayes Normal (94% HDI)",
-            "color": "#2166AC",
+            "color": "#7570B3",
             "marker": "^",
             "ls": "--",
             "lw": 1.8,
@@ -788,7 +788,7 @@ def _make_coverage_plot(summary_df: pd.DataFrame, out_path: Path) -> None:
         },
         "freq_ba2007_carkeet": {
             "label": "BA2007 + Carkeet / χ² (95%)",
-            "color": "#7570B3",
+            "color": "#E7298A",
             "marker": "D",
             "ls": "-.",
             "lw": 1.6,
