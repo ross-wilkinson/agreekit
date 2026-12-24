@@ -15,6 +15,7 @@ Run:
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -34,6 +35,7 @@ import agreekit.plots as ak_plots
 BA2007_FIXTURE = REPO_ROOT / "reports" / "ba2007-bayesian-workflow" / "ba2007_owv_fixture.json"
 BIDMC_DIR = REPO_ROOT / "data" / "public" / "bidmc"
 GALLERY_PATH = REPO_ROOT / "reports" / "viz-gallery" / "agreekit_viz_gallery.html"
+DOCS_ASSETS_DIR = REPO_ROOT / "docs" / "assets"
 PREVIEW_DIR = Path(
     r"C:\Users\wilki\.gemini\antigravity\brain\61f52093-90fe-45a2-9a63-30a61e51d081\scratch\viz_preview"
 )
@@ -248,10 +250,10 @@ def main() -> None:
         u_axis="reference",
     )
 
-    # Realistic aggressor false-alarm example showing coral threshold breach on gated bound
+    # Realistic aggressor false-alarm example showing alert-red threshold breach on gated bound
     aggr_res = ak.aggressor_metrics(n_total=1200, n_false_alarms=2, n_gated=168, confidence=0.95)
 
-    # Build the 6 preview figures
+    # Single-mode Bayesian LoAs (new clean default: compare_freq=False)
     fig_ba_dark = ak_plots.plot_bland_altman(
         ba_diff,
         ba_mean,
@@ -272,6 +274,20 @@ def main() -> None:
         unit="",
         theme="light",
         show_marginal=True,
+        bayes_summary=ba_bayes,
+    )
+    # Bake-off overlay showcasing compare_freq=True
+    fig_ba_compare_dark = ak_plots.plot_bland_altman(
+        ba_diff,
+        ba_mean,
+        ba_subj,
+        ba=ba_res,
+        title="Bland & Altman (2007) — Freq vs. Bayes Bake-Off (RV − IC)",
+        unit="",
+        theme="dark",
+        show_marginal=True,
+        bayes_summary=ba_bayes,
+        compare_freq=True,
     )
     fig_bidmc_dark = ak_plots.plot_bland_altman(
         b_diff,
@@ -282,6 +298,7 @@ def main() -> None:
         unit="bpm",
         theme="dark",
         show_marginal=True,
+        show_contours="auto",
     )
     fig_vc_dark = ak_plots.plot_variance_components(
         ba_vc,
@@ -309,9 +326,10 @@ def main() -> None:
 
     # Save self-contained interactive HTML gallery
     gallery_figs = {
-        "Bland & Altman (2007) · Bayesian 94% HDI Overlay": fig_ba_dark,
-        "Bland & Altman (2007) · Editorial Paper Light Theme": fig_ba_light,
-        "PhysioNet BIDMC sub15 · Heavy-Tail Artifacts & Marginal Strip": fig_bidmc_dark,
+        "Bland & Altman (2007) · Blueprint Obsidian (Bayes 94% HDI)": fig_ba_dark,
+        "Bland & Altman (2007) · Editorial Paper Light (Bayes 94% HDI)": fig_ba_light,
+        "Bland & Altman (2007) · Freq vs. Bayes 94% HDI Bake-Off": fig_ba_compare_dark,
+        "PhysioNet BIDMC sub15 · P50/P95 Contours & Observed-Range KDE": fig_bidmc_dark,
         "Variance Decomposition · ANOVA vs. Bayesian 94% HDI": fig_vc_dark,
         "Sadler Variance Function · BIDMC Heteroscedasticity Check": fig_sadler_dark,
         "Aggressor False-Alarm Bounds · Clopper–Pearson 95% Upper Limit": fig_aggr_dark,
@@ -333,6 +351,7 @@ def main() -> None:
     preview_figs = {
         "ba2007_dark": fig_ba_dark,
         "ba2007_light": fig_ba_light,
+        "ba2007_compare_dark": fig_ba_compare_dark,
         "bidmc_dark": fig_bidmc_dark,
         "variance_components_dark": fig_vc_dark,
         "sadler_bidmc_dark": fig_sadler_dark,
@@ -345,6 +364,19 @@ def main() -> None:
     png_paths = _render_pngs_with_puppeteer(preview_figs, PREVIEW_DIR)
     for p in png_paths:
         print(f"PNG {p} ({p.stat().st_size / 1024:.1f} KB)")
+
+    # Copy refreshed showcase PNGs into docs/assets/
+    DOCS_ASSETS_DIR.mkdir(parents=True, exist_ok=True)
+    asset_map = {
+        "ba2007_dark.png": "plot_ba2007_dark.png",
+        "bidmc_dark.png": "plot_bidmc_dark.png",
+        "variance_components_dark.png": "plot_variance_components_dark.png",
+        "aggressor_dark.png": "plot_aggressor_dark.png",
+    }
+    for src_name, dst_name in asset_map.items():
+        dst = DOCS_ASSETS_DIR / dst_name
+        shutil.copy2(PREVIEW_DIR / src_name, dst)
+        print(f"ASSET {dst} ({dst.stat().st_size / 1024:.1f} KB)")
 
 
 if __name__ == "__main__":
