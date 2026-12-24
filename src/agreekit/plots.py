@@ -3,8 +3,12 @@
 Designed for high signal-to-noise quantitative inspection with two cohesive
 themes (``"dark"`` Blueprint Obsidian and ``"light"`` Editorial Paper):
 
-- One calm structural accent (cerulean / steel blue) for agreement geometry.
-- One secondary teal accent for Bayesian HDI estimates and reference splits.
+- One calm structural accent (cerulean / steel blue) for primary agreement
+  geometry and neutral KPIs.
+- One neutral cool secondary accent (slate-indigo dark / slate light) for
+  Bayesian HDI estimates, within-subject variance shares, and binned SD markers.
+- Semantic pass green (``theme.good``) reserved strictly for genuine
+  "good / pass" states (within target bounds, stabilized normalized BP test).
 - One unambiguous alert red (``#EF4444`` dark / ``#DC2626`` light) reserved
   strictly for genuine warning badges (excess kurtosis, small N),
   Breusch–Pagan heteroscedasticity alerts, breached target thresholds, and
@@ -71,6 +75,8 @@ class AgreekitTheme:
     accent_band_strong: str
     secondary: str
     secondary_band: str
+    good: str
+    good_band: str
     alert: str
     alert_halo: str
     alert_band: str
@@ -102,10 +108,12 @@ AGREEKIT_THEMES: dict[str, AgreekitTheme] = {
         text="#E6EDF3",
         muted="#8B949E",
         accent="#58A6FF",
-        accent_band="rgba(88,166,255,0.16)",
-        accent_band_strong="rgba(88,166,255,0.28)",
-        secondary="#3FB9A8",
-        secondary_band="rgba(63,185,168,0.18)",
+        accent_band="rgba(88,166,255,0.24)",
+        accent_band_strong="rgba(88,166,255,0.34)",
+        secondary="#A5B4FC",
+        secondary_band="rgba(165,180,252,0.25)",
+        good="#3FB950",
+        good_band="rgba(63,185,80,0.20)",
         alert="#EF4444",
         alert_halo="rgba(239,68,68,0.28)",
         alert_band="rgba(239,68,68,0.16)",
@@ -119,7 +127,7 @@ AGREEKIT_THEMES: dict[str, AgreekitTheme] = {
         contour_p50="rgba(230,237,243,0.92)",
         contour_p95="rgba(230,237,243,0.50)",
         ref_line="rgba(139,148,158,0.55)",
-        kde_fill="rgba(88,166,255,0.18)",
+        kde_fill="rgba(88,166,255,0.24)",
         normal_ref="rgba(230,237,243,0.40)",
         track_bg="rgba(148,163,184,0.10)",
     ),
@@ -135,10 +143,12 @@ AGREEKIT_THEMES: dict[str, AgreekitTheme] = {
         text="#0F172A",
         muted="#64748B",
         accent="#0369A1",
-        accent_band="rgba(3,105,161,0.11)",
-        accent_band_strong="rgba(3,105,161,0.20)",
-        secondary="#0F766E",
-        secondary_band="rgba(15,118,110,0.14)",
+        accent_band="rgba(3,105,161,0.19)",
+        accent_band_strong="rgba(3,105,161,0.28)",
+        secondary="#475569",
+        secondary_band="rgba(71,85,105,0.20)",
+        good="#15803D",
+        good_band="rgba(21,128,61,0.14)",
         alert="#DC2626",
         alert_halo="rgba(220,38,38,0.24)",
         alert_band="rgba(220,38,38,0.12)",
@@ -152,7 +162,7 @@ AGREEKIT_THEMES: dict[str, AgreekitTheme] = {
         contour_p50="rgba(15,23,42,0.86)",
         contour_p95="rgba(15,23,42,0.44)",
         ref_line="rgba(100,116,139,0.50)",
-        kde_fill="rgba(3,105,161,0.13)",
+        kde_fill="rgba(3,105,161,0.18)",
         normal_ref="rgba(15,23,42,0.36)",
         track_bg="rgba(15,23,42,0.06)",
     ),
@@ -447,12 +457,23 @@ def _compute_2d_kde_contours(
     masses: Sequence[float] = (0.50, 0.95),
     nx: int = 120,
     ny: int = 120,
+    max_points: int = 2000,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict[float, float]] | None:
-    """Evaluate 2D Gaussian KDE on a regular grid and return probability-mass levels."""
+    """Evaluate 2D Gaussian KDE on a regular grid and return probability-mass levels.
+
+    Deterministically subsamples inputs exceeding ``max_points`` so dense
+    datasets (e.g., ``n = 10,000``) stay responsive.
+    """
     if x.size < 4 or float(np.std(x, ddof=1)) <= 0 or float(np.std(y, ddof=1)) <= 0:
         return None
+    if x.size > max_points:
+        rng = np.random.default_rng(0)
+        idx = rng.choice(x.size, size=max_points, replace=False)
+        xs, ys = x[idx], y[idx]
+    else:
+        xs, ys = x, y
     try:
-        kde = stats.gaussian_kde(np.vstack([x, y]))
+        kde = stats.gaussian_kde(np.vstack([xs, ys]))
         x_grid = np.linspace(float(x_range[0]), float(x_range[1]), nx)
         y_grid = np.linspace(float(y_range[0]), float(y_range[1]), ny)
         xx, yy = np.meshgrid(x_grid, y_grid)
@@ -528,9 +549,10 @@ def plot_bland_altman(
     theme
         ``"dark"`` (Blueprint Obsidian) or ``"light"`` (Editorial Paper).
     show_marginal
-        If ``True``, add a shared-y right-margin KDE curve computed strictly on
-        observed ``[min(diff), max(diff)]`` with a dotted Normal reference
-        overlay (no histogram bars or rug ticks).
+        If ``True``, add a shared-y right-margin KDE curve spanning the wider
+        of observed ``[min(diff), max(diff)]`` vs. the outer displayed LoA
+        CI/HDI bounds on each end, with a dotted Normal reference overlay (no
+        histogram bars or rug ticks).
     show_contours
         Controls 2D KDE iso-density contours at ``P50`` (solid) and ``P95``
         (dashed) probability mass. ``"auto"`` enables contours when
@@ -609,39 +631,25 @@ def plot_bland_altman(
     in_plot_mask = (~out_mask) & (~flagged_mask)
     out_plot_mask = out_mask & (~flagged_mask)
 
-    # Compute y/x extents as union of observed data and displayed CI/HDI bounds
-    y_candidates = [float(d.min()), float(d.max())]
+    # Compute KDE / y extents as wider of observed data vs. outer displayed CI/HDI bounds on each end
+    outer_lo_candidates = [float(d.min())]
+    outer_hi_candidates = [float(d.max())]
     if bayes_only:
         assert b_bias is not None and b_lo is not None and b_hi is not None
-        y_candidates.extend(
-            [
-                b_lo["mean"],
-                b_hi["mean"],
-                b_lo["hdi_low"],
-                b_lo["hdi_high"],
-                b_hi["hdi_low"],
-                b_hi["hdi_high"],
-                b_bias["hdi_low"],
-                b_bias["hdi_high"],
-            ]
-        )
+        outer_lo_candidates.extend([b_lo["mean"], b_lo["hdi_low"], b_bias["hdi_low"]])
+        outer_hi_candidates.extend([b_hi["mean"], b_hi["hdi_high"], b_bias["hdi_high"]])
     else:
-        y_candidates.extend([ba.loa_lower, ba.loa_upper, *ba.loa_lower_ci, *ba.loa_upper_ci, *ba.bias_ci])
+        outer_lo_candidates.extend([ba.loa_lower, ba.loa_lower_ci[0], ba.bias_ci[0]])
+        outer_hi_candidates.extend([ba.loa_upper, ba.loa_upper_ci[1], ba.bias_ci[1]])
         if bayes_compare:
             assert b_bias is not None and b_lo is not None and b_hi is not None
-            y_candidates.extend(
-                [
-                    b_lo["mean"],
-                    b_hi["mean"],
-                    b_lo["hdi_low"],
-                    b_lo["hdi_high"],
-                    b_hi["hdi_low"],
-                    b_hi["hdi_high"],
-                    b_bias["hdi_low"],
-                    b_bias["hdi_high"],
-                ]
-            )
-    y_data_min, y_data_max = min(y_candidates), max(y_candidates)
+            outer_lo_candidates.extend([b_lo["mean"], b_lo["hdi_low"], b_bias["hdi_low"]])
+            outer_hi_candidates.extend([b_hi["mean"], b_hi["hdi_high"], b_bias["hdi_high"]])
+    finite_lo = [v for v in outer_lo_candidates if math.isfinite(v)]
+    finite_hi = [v for v in outer_hi_candidates if math.isfinite(v)]
+    kde_lo = min(finite_lo) if finite_lo else float(d.min())
+    kde_hi = max(finite_hi) if finite_hi else float(d.max())
+    y_data_min, y_data_max = kde_lo, kde_hi
     y_span = max(y_data_max - y_data_min, 1e-6)
     y_range = [y_data_min - 0.11 * y_span, y_data_max + 0.11 * y_span]
 
@@ -680,6 +688,11 @@ def plot_bland_altman(
         parts.append(
             f"<span style='color:{t.secondary};font-weight:500'>"
             f"Freq vs. Bayes {b_family} {hdi_pct} HDI</span>"
+        )
+    else:
+        parts.append(
+            f"<span style='color:{t.accent};font-weight:500'>"
+            f"Freq {round(100 * ba.confidence)}% CI</span>"
         )
     subtitle = "  ·  ".join(parts)
 
@@ -743,7 +756,7 @@ def plot_bland_altman(
         _band(b_bias["hdi_low"], b_bias["hdi_high"], t.secondary_band)
         _hline(b_hi["mean"], t.secondary, 1.8, "dash")
         _hline(b_lo["mean"], t.secondary, 1.8, "dash")
-        _hline(b_bias["mean"], t.secondary, 2.3, "solid")
+        _hline(b_bias["mean"], t.text, 2.3, "solid")
     elif bayes_compare:
         assert b_bias is not None and b_lo is not None and b_hi is not None
         _band(b_hi["hdi_low"], b_hi["hdi_high"], t.secondary_band)
@@ -754,22 +767,22 @@ def plot_bland_altman(
         _hline(ba.loa_upper_ci[1], t.accent_band_strong, 1.0, "dot")
         _hline(ba.loa_lower_ci[0], t.accent_band_strong, 1.0, "dot")
         _hline(ba.loa_lower_ci[1], t.accent_band_strong, 1.0, "dot")
-        # Posterior mean lines in secondary teal
+        # Posterior mean lines in neutral cool secondary (slate-indigo / slate)
         _hline(b_hi["mean"], t.secondary, 1.4, "dash")
         _hline(b_lo["mean"], t.secondary, 1.4, "dash")
         _hline(b_bias["mean"], t.secondary, 1.4, "dash")
-        # Frequentist Bias & LoA core lines
+        # Frequentist Bias (neutral off-white / dark ink) & LoA core lines
         _hline(ba.loa_upper, t.accent, 1.8, "dash")
         _hline(ba.loa_lower, t.accent, 1.8, "dash")
-        _hline(ba.bias, t.accent, 2.3, "solid")
+        _hline(ba.bias, t.text, 2.3, "solid")
     else:
         _band(ba.loa_upper_ci[0], ba.loa_upper_ci[1], t.accent_band)
         _band(ba.loa_lower_ci[0], ba.loa_lower_ci[1], t.accent_band)
         _band(ba.bias_ci[0], ba.bias_ci[1], t.accent_band)
-        # Frequentist Bias & LoA core lines
+        # Frequentist Bias (neutral off-white / dark ink) & LoA core lines
         _hline(ba.loa_upper, t.accent, 1.8, "dash")
         _hline(ba.loa_lower, t.accent, 1.8, "dash")
-        _hline(ba.bias, t.accent, 2.3, "solid")
+        _hline(ba.bias, t.text, 2.3, "solid")
 
     # 4. Data points (gentle alpha underneath contours; calm hollow rings outside LoA)
     if has_contours:
@@ -929,10 +942,10 @@ def plot_bland_altman(
             )
         )
 
-    # 5. Optional right-margin KDE curve (strictly on [min(diff), max(diff)]) + Normal ref
+    # 5. Optional right-margin KDE curve (wider of data vs. outer LoA CI/HDI) + Normal ref
     if show_marginal:
-        y_grid_obs = np.linspace(float(d.min()), float(d.max()), 400)
-        kde_vals = _compute_kde(d, y_grid_obs)
+        y_grid_kde = np.linspace(kde_lo, kde_hi, 400)
+        kde_vals = _compute_kde(d, y_grid_kde)
 
         y_grid_ref = np.linspace(y_range[0], y_range[1], 400)
         if ba.sd > 0:
@@ -943,12 +956,12 @@ def plot_bland_altman(
         max_dens = max(float(kde_vals.max()), float(norm_pdf.max()), 1e-6)
         marg_xmax = max_dens * 1.18
 
-        # Smooth KDE silhouette strictly over observed [min(diff), max(diff)]
+        # Smooth KDE silhouette spanning [kde_lo, kde_hi]
         if float(kde_vals.max()) > 0:
             _add(
                 go.Scatter(
                     x=kde_vals,
-                    y=y_grid_obs,
+                    y=y_grid_kde,
                     mode="lines",
                     name="KDE",
                     fill="tozerox",
@@ -978,11 +991,11 @@ def plot_bland_altman(
             assert b_bias is not None and b_lo is not None and b_hi is not None
             _hline(b_hi["mean"], t.secondary, 1.1, "dash", col=2, xr=[0.0, marg_xmax])
             _hline(b_lo["mean"], t.secondary, 1.1, "dash", col=2, xr=[0.0, marg_xmax])
-            _hline(b_bias["mean"], t.secondary, 1.4, "solid", col=2, xr=[0.0, marg_xmax])
+            _hline(b_bias["mean"], t.text, 1.4, "solid", col=2, xr=[0.0, marg_xmax])
         else:
             _hline(ba.loa_upper, t.accent, 1.1, "dash", col=2, xr=[0.0, marg_xmax])
             _hline(ba.loa_lower, t.accent, 1.1, "dash", col=2, xr=[0.0, marg_xmax])
-            _hline(ba.bias, t.accent, 1.4, "solid", col=2, xr=[0.0, marg_xmax])
+            _hline(ba.bias, t.text, 1.4, "solid", col=2, xr=[0.0, marg_xmax])
 
     # 6. Right-edge direct annotations with smart collision spacing
     eff_k = b_k if (bayes_only and b_k is not None) else ba.k
@@ -1157,15 +1170,24 @@ def plot_bland_altman(
             f"<span style='color:{t.alert}'>●</span> Flagged ({n_flagged:,})"
         )
     if bayes_only:
-        band_glyph = "rgba(63,185,168,0.48)" if t.name == "dark" else "rgba(15,118,110,0.38)"
-        key_parts.append(f"<span style='color:{t.secondary}'>──</span> Bias / LoA")
+        band_glyph = "rgba(165,180,252,0.58)" if t.name == "dark" else "rgba(71,85,105,0.48)"
+        key_parts.append(
+            f"<span style='color:{t.text}'>──</span> Bias · "
+            f"<span style='color:{t.secondary}'>- -</span> LoA"
+        )
         key_parts.append(f"<span style='color:{band_glyph}'>■</span> Bayes {hdi_pct} HDI")
     elif bayes_compare:
-        key_parts.append(f"<span style='color:{t.accent}'>──</span> Freq Bias / LoA")
+        key_parts.append(
+            f"<span style='color:{t.text}'>──</span> Freq Bias · "
+            f"<span style='color:{t.accent}'>- -</span> Freq LoA"
+        )
         key_parts.append(f"<span style='color:{t.secondary}'>┄</span> Bayes {hdi_pct} HDI")
     else:
-        band_glyph = "rgba(88,166,255,0.48)" if t.name == "dark" else "rgba(3,105,161,0.38)"
-        key_parts.append(f"<span style='color:{t.accent}'>──</span> Bias / LoA")
+        band_glyph = "rgba(88,166,255,0.58)" if t.name == "dark" else "rgba(3,105,161,0.48)"
+        key_parts.append(
+            f"<span style='color:{t.text}'>──</span> Bias · "
+            f"<span style='color:{t.accent}'>- -</span> LoA"
+        )
         key_parts.append(
             f"<span style='color:{band_glyph}'>■</span> {round(100 * ba.confidence)}% CI"
         )
@@ -1563,7 +1585,7 @@ def plot_variance_components(
                 "yanchor": "top",
                 "text": (
                     f"<span style='font-size:26px;font-weight:600;color:{t.text}'>"
-                    f"{n_eff:.1f}</span>"
+                    f"{f'{n_eff:.1f}' if math.isfinite(n_eff) else 'n/a'}</span>"
                     f"<span style='font-size:11.5px;color:{t.muted}'> / {vc.n_obs}</span>"
                 ),
                 "align": "left",
@@ -1607,8 +1629,8 @@ def plot_variance_components(
             "xanchor": "left",
             "yanchor": "top",
             "text": (
-                "<i>Between-subject dominates → recruit more people  ·  "
-                "Within-subject dominates → collect more repeats</i>"
+                "<i>Describes how total disagreement splits across people (between) "
+                "vs. repeat measurements (within).</i>"
             ),
             "showarrow": False,
             "font": {"family": FONT_STACK, "size": 10.5, "color": t.muted},
@@ -1825,8 +1847,14 @@ def plot_sadler_variance(
         bp_norm: BreuschPaganResult = fit.bp_normalized
     else:
         vf = fit
-        bp_raw = breusch_pagan_test(diff, u)
-        bp_norm = breusch_pagan_test(diff, u, vf)
+        try:
+            bp_raw = breusch_pagan_test(diff, u)
+        except ValueError:
+            bp_raw = BreuschPaganResult(statistic=float("nan"), p_value=float("nan"), df=1, n=0)
+        try:
+            bp_norm = breusch_pagan_test(diff, u, vf)
+        except ValueError:
+            bp_norm = BreuschPaganResult(statistic=float("nan"), p_value=float("nan"), df=1, n=0)
 
     uu = _clean_1d(u, "u")
     dd = _clean_1d(diff, "diff")
@@ -1994,17 +2022,14 @@ def plot_sadler_variance(
 
     # 5. Direct right-edge annotations with collision spacing
     if np.any(valid_curve):
-        end_u = float(u_grid[valid_curve][-1])
         end_sd = float(sd_curve[valid_curve][-1])
     else:
-        end_u = u_max
         end_sd = homo_sd
-    end_u_str = f"{end_u:.0f}" if u_span >= 5.0 else f"{end_u:.2f}"
     raw_labels = [
         (
             end_sd,
             (
-                f"<b>Sadler SD @ {end_u_str}: {_fmt_num(end_sd)}{us}</b>"
+                "<b>Sadler SD curve</b>"
                 f"<br><span style='color:{t.muted};font-size:10px'>{model_label} · {ci_pct}% CI</span>"
             ),
             t.accent,
@@ -2052,8 +2077,15 @@ def plot_sadler_variance(
     bp_x = 0.025 if first_sd < end_sd else 0.975
     bp_xanchor = "left" if first_sd < end_sd else "right"
     raw_color = t.alert if bp_raw.p_value < 0.05 else t.text
-    norm_color = t.secondary if bp_norm.p_value >= 0.05 else t.alert
-    norm_status = "stabilized" if bp_norm.p_value >= 0.05 else "residual trend"
+    if not math.isfinite(bp_norm.p_value):
+        norm_color = t.muted
+        norm_status = "n/a"
+    elif bp_norm.p_value >= 0.05:
+        norm_color = t.good
+        norm_status = "stabilized"
+    else:
+        norm_color = t.alert
+        norm_status = "residual trend"
     annotations.append(
         {
             "x": bp_x,
@@ -2070,9 +2102,9 @@ def plot_sadler_variance(
             "text": (
                 f"<span style='font-size:10px;font-weight:600;color:{t.muted}'>"
                 "BREUSCH–PAGAN TEST</span><br>"
-                f"<span style='color:{raw_color}'><b>Raw:</b> χ² = {bp_raw.statistic:.2f}, "
+                f"<span style='color:{raw_color}'><b>Raw:</b> χ² = {_fmt_num(bp_raw.statistic, 2)}, "
                 f"p = {_fmt_p(bp_raw.p_value)}</span><br>"
-                f"<span style='color:{norm_color}'><b>Normalized:</b> χ² = {bp_norm.statistic:.2f}, "
+                f"<span style='color:{norm_color}'><b>Normalized:</b> χ² = {_fmt_num(bp_norm.statistic, 2)}, "
                 f"p = {_fmt_p(bp_norm.p_value)} ({norm_status})</span>"
             ),
             "showarrow": False,
@@ -2196,7 +2228,7 @@ def plot_aggressor_bounds(
             if any_breach:
                 sub_parts.append(_badge_span(f"EXCEEDS {_fmt_pct(target_rate)} TARGET", t.alert, t.alert_band))
             else:
-                sub_parts.append(_badge_span(f"WITHIN {_fmt_pct(target_rate)} TARGET", t.secondary, t.secondary_band))
+                sub_parts.append(_badge_span(f"WITHIN {_fmt_pct(target_rate)} TARGET", t.good, t.good_band))
         subtitle = "  ·  ".join(sub_parts)
     elif isinstance(metrics, Mapping) and metrics:
         single = None
@@ -2231,7 +2263,7 @@ def plot_aggressor_bounds(
             badge = (
                 _badge_span(f"BREACH > {_fmt_pct(target_rate)}", t.alert, t.alert_band)
                 if any_breach
-                else _badge_span(f"ALL ≤ {_fmt_pct(target_rate)}", t.secondary, t.secondary_band)
+                else _badge_span(f"ALL ≤ {_fmt_pct(target_rate)}", t.good, t.good_band)
             )
             subtitle += f"  ·  {badge}"
     else:
@@ -2362,7 +2394,7 @@ def plot_aggressor_bounds(
                 "y0": 0.0,
                 "y1": 1.0,
                 "yref": "y domain",
-                "line": {"color": t.alert if any_breach else t.secondary, "width": 1.8, "dash": "dash"},
+                "line": {"color": t.alert if any_breach else t.good, "width": 1.8, "dash": "dash"},
             }
         )
         annotations.append(
@@ -2378,7 +2410,7 @@ def plot_aggressor_bounds(
                 "font": {
                     "family": FONT_STACK,
                     "size": 11,
-                    "color": t.alert if any_breach else t.secondary,
+                    "color": t.alert if any_breach else t.good,
                 },
             }
         )
@@ -2419,7 +2451,7 @@ def plot_aggressor_bounds(
                     "xanchor": "left",
                     "yanchor": "top",
                     "text": (
-                        f"<span style='font-size:28px;font-weight:700;color:{t.secondary}'>"
+                        f"<span style='font-size:28px;font-weight:700;color:{t.accent}'>"
                         f"{100 * single.suppression_efficiency:.1f}%</span>"
                         f"<span style='font-size:11px;color:{t.muted}'>  ({single.n_suppressed:,} rejected)</span>"
                     ),

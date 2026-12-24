@@ -6,13 +6,40 @@ import builtins
 import re
 import subprocess
 import sys
+import time
 
 import numpy as np
 import pytest
+from scipy import stats
 
 import agreekit as ak
 import agreekit.plots as ak_plots
 from agreekit.bayes import BayesianBlandAltmanSummary, ParameterSummary
+
+_LEGACY_TEAL_TOKENS = ("#3fb9a8", "#0f766e", "63,185,168", "15,118,110")
+
+
+def _assert_valid_figure(fig, *, theme_name: str | None = None) -> None:
+    go = pytest.importorskip("plotly.graph_objects")
+    assert isinstance(fig, go.Figure)
+    if theme_name is not None:
+        assert fig.layout.paper_bgcolor == ak_plots.AGREEKIT_THEMES[theme_name].paper_bg
+        assert fig.layout.plot_bgcolor == ak_plots.AGREEKIT_THEMES[theme_name].plot_bg
+    for ax_name in ("xaxis", "yaxis", "xaxis2", "yaxis2", "yaxis3"):
+        ax = getattr(fig.layout, ax_name, None)
+        if ax is not None and ax.range is not None:
+            vals = [float(v) for v in ax.range]
+            assert len(vals) == 2 and all(np.isfinite(vals)), f"Non-finite {ax_name}.range: {vals}"
+            assert vals[0] < vals[1], f"Inverted/degenerate {ax_name}.range: {vals}"
+    serialized = fig.to_json().lower()
+    for token in _LEGACY_TEAL_TOKENS:
+        assert token not in serialized, f"Legacy neutral teal token {token!r} found in figure"
+
+
+def _extract_rgba_alpha(color: str) -> float:
+    m = re.fullmatch(r"rgba\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*,\s*([0-9.]+)\s*\)", color.strip())
+    assert m is not None, f"Expected rgba() color, got {color!r}"
+    return float(m.group(1))
 
 
 def _make_bayes_summary() -> BayesianBlandAltmanSummary:
@@ -81,11 +108,22 @@ def test_theme_alert_red_tokens():
     # Coral accent tokens remain distinct optional accents
     assert dark.signal != dark.alert
     assert light.signal != light.alert
+    # Neutral cool secondary palette replaces teal; semantic pass green is dedicated
+    for th in (dark, light):
+        assert th.secondary.lower() not in _LEGACY_TEAL_TOKENS
+        assert th.good != th.secondary
+        assert th.good != th.accent
+        assert th.good != th.alert
+    # Raised CI / HDI band opacity for clear readability
+    assert 0.24 <= _extract_rgba_alpha(dark.accent_band) <= 0.28
+    assert 0.24 <= _extract_rgba_alpha(dark.secondary_band) <= 0.28
+    assert 0.18 <= _extract_rgba_alpha(light.accent_band) <= 0.22
+    assert 0.18 <= _extract_rgba_alpha(light.secondary_band) <= 0.22
 
 
 @pytest.mark.parametrize("theme_name", ["dark", "light"])
 def test_plot_bland_altman_themes_and_bayes_overlay(theme_name):
-    go = pytest.importorskip("plotly.graph_objects")
+    pytest.importorskip("plotly.graph_objects")
     diff, mean, subject, _, _ = _sample_ba_data()
     bayes = _make_bayes_summary()
     theme = ak_plots.AGREEKIT_THEMES[theme_name]
@@ -100,9 +138,7 @@ def test_plot_bland_altman_themes_and_bayes_overlay(theme_name):
         show_marginal=True,
         bayes_summary=bayes,
     )
-    assert isinstance(fig, go.Figure)
-    assert fig.layout.paper_bgcolor == theme.paper_bg
-    assert fig.layout.plot_bgcolor == theme.plot_bg
+    _assert_valid_figure(fig, theme_name=theme_name)
     assert fig.layout.hovermode == "closest"
     assert fig.layout.showlegend is False
     assert fig.layout.xaxis2 is not None
@@ -113,7 +149,7 @@ def test_plot_bland_altman_themes_and_bayes_overlay(theme_name):
     assert "Bayes 94% HDI" in ann_text
     assert "(Freq)" not in ann_text
 
-    # Single set of LoA bands (3 shaded bands + 3 core lines in main panel, all secondary teal)
+    # Single set of LoA bands (3 shaded bands + 2 neutral cool LoA lines + 1 neutral Bias line)
     main_lines = [
         tr
         for tr in fig.data
@@ -131,10 +167,11 @@ def test_plot_bland_altman_themes_and_bayes_overlay(theme_name):
     ]
     assert len(main_bands) == 3
     assert all(tr.fillcolor == theme.secondary_band for tr in main_bands)
-    # Zero line (ref_line) + 3 Bayesian lines (no frequentist accent lines or CI ticks)
+    # Zero line (ref_line) + 2 Bayesian LoA lines (secondary) + 1 neutral Bias line (text)
     assert all(tr.line.color != theme.accent for tr in main_lines)
     assert all(tr.line.color != theme.accent_band_strong for tr in main_lines)
-    assert sum(1 for tr in main_lines if tr.line.color == theme.secondary) == 3
+    assert sum(1 for tr in main_lines if tr.line.color == theme.secondary) == 2
+    assert sum(1 for tr in main_lines if tr.line.color == theme.text) == 1
 
     # Bake-off overlay (compare_freq=True): both frequentist and Bayesian LoAs shown
     fig_cmp = ak_plots.plot_bland_altman(
@@ -147,6 +184,7 @@ def test_plot_bland_altman_themes_and_bayes_overlay(theme_name):
         bayes_summary=bayes,
         compare_freq=True,
     )
+    _assert_valid_figure(fig_cmp, theme_name=theme_name)
     cmp_ann = " ".join(a.text for a in fig_cmp.layout.annotations if a.text)
     assert "Freq vs. Bayes" in fig_cmp.layout.title.text
     assert "(Freq)" in cmp_ann and "Bayes 94%" in cmp_ann
@@ -158,7 +196,8 @@ def test_plot_bland_altman_themes_and_bayes_overlay(theme_name):
         and tr.mode == "lines"
         and tr.fill != "toself"
     ]
-    assert sum(1 for tr in cmp_lines if tr.line.color == theme.accent) == 3
+    assert sum(1 for tr in cmp_lines if tr.line.color == theme.accent) == 2
+    assert sum(1 for tr in cmp_lines if tr.line.color == theme.text) == 1
     assert sum(1 for tr in cmp_lines if tr.line.color == theme.secondary) == 3
 
     # Outside-LoA points use calm hollow rings (NO alert red or coral when flagged=None)
@@ -182,12 +221,14 @@ def test_plot_bland_altman_themes_and_bayes_overlay(theme_name):
     assert {tr.name for tr in marg_traces if tr.name} == {"KDE", "Normal ref"}
     assert len(marg_traces) == 5
 
-    # KDE is evaluated strictly on [min(diff), max(diff)] while shared y-axis spans outer HDI/CI
+    # KDE spans the wider of observed data vs. outer displayed HDI bounds on both ends
     kde_trace = next(tr for tr in marg_traces if tr.name == "KDE")
-    assert float(np.min(kde_trace.y)) == pytest.approx(float(diff.min()))
-    assert float(np.max(kde_trace.y)) == pytest.approx(float(diff.max()))
-    assert fig.layout.yaxis.range[0] <= min(float(diff.min()), bayes.loa_lower.hdi_low)
-    assert fig.layout.yaxis.range[1] >= max(float(diff.max()), bayes.loa_upper.hdi_high)
+    expected_bayes_lo = min(float(diff.min()), bayes.loa_lower.hdi_low)
+    expected_bayes_hi = max(float(diff.max()), bayes.loa_upper.hdi_high)
+    assert float(np.min(kde_trace.y)) == pytest.approx(expected_bayes_lo)
+    assert float(np.max(kde_trace.y)) == pytest.approx(expected_bayes_hi)
+    assert fig.layout.yaxis.range[0] <= expected_bayes_lo
+    assert fig.layout.yaxis.range[1] >= expected_bayes_hi
 
     # Every displayed CI / HDI interval must satisfy low <= high
     intervals = re.findall(r"\[([+\-0-9.]+),\s*([+\-0-9.]+)\]", ann_text)
@@ -204,27 +245,33 @@ def test_plot_bland_altman_themes_and_bayes_overlay(theme_name):
         show_marginal=False,
         bayes_summary=bayes.to_dict(),
     )
-    assert isinstance(fig_nomarg, go.Figure)
+    _assert_valid_figure(fig_nomarg, theme_name=theme_name)
     assert not any(getattr(tr, "xaxis", None) == "x2" for tr in fig_nomarg.data)
 
-    # Frequentist-only CI annotations also satisfy low <= high and cover outer CI bounds
-    fig_freq = ak_plots.plot_bland_altman(diff, mean, subject, theme=theme_name, show_marginal=True)
+    # Frequentist-only CI annotations also satisfy low <= high and KDE spans wider bound
     ba_freq = ak.bland_altman(diff, subject)
+    fig_freq = ak_plots.plot_bland_altman(
+        diff, mean, subject, ba=ba_freq, theme=theme_name, show_marginal=True
+    )
+    _assert_valid_figure(fig_freq, theme_name=theme_name)
+    assert "Freq 95% CI" in fig_freq.layout.title.text
     freq_ann = " ".join(a.text for a in fig_freq.layout.annotations if a.text)
     freq_intervals = re.findall(r"\[([+\-0-9.]+),\s*([+\-0-9.]+)\]", freq_ann)
     assert len(freq_intervals) == 3
     for lo_s, hi_s in freq_intervals:
         assert float(lo_s) <= float(hi_s), f"Inverted frequentist CI [{lo_s}, {hi_s}]"
     freq_kde = next(tr for tr in fig_freq.data if tr.name == "KDE")
-    assert float(np.min(freq_kde.y)) == pytest.approx(float(diff.min()))
-    assert float(np.max(freq_kde.y)) == pytest.approx(float(diff.max()))
-    assert fig_freq.layout.yaxis.range[0] <= min(float(diff.min()), ba_freq.loa_lower_ci[0])
-    assert fig_freq.layout.yaxis.range[1] >= max(float(diff.max()), ba_freq.loa_upper_ci[1])
+    expected_freq_lo = min(float(diff.min()), float(ba_freq.loa_lower_ci[0]))
+    expected_freq_hi = max(float(diff.max()), float(ba_freq.loa_upper_ci[1]))
+    assert float(np.min(freq_kde.y)) == pytest.approx(expected_freq_lo)
+    assert float(np.max(freq_kde.y)) == pytest.approx(expected_freq_hi)
+    assert fig_freq.layout.yaxis.range[0] <= expected_freq_lo
+    assert fig_freq.layout.yaxis.range[1] >= expected_freq_hi
 
 
-def test_plot_bland_altman_kde_clipped_when_ci_wider_than_data():
+def test_plot_bland_altman_kde_spans_wider_of_data_and_ci():
     pytest.importorskip("plotly.graph_objects")
-    rng = np.random.default_rng(sum(map(ord, "agreekit-kde-clip-wide-ci")))
+    rng = np.random.default_rng(sum(map(ord, "agreekit-kde-span-wide-ci")))
     # Small n=10 guarantees frequentist LoA CIs extend outside observed [min(diff), max(diff)]
     diff = rng.normal(0.0, 1.0, size=10)
     mean = rng.uniform(50.0, 90.0, size=10)
@@ -232,11 +279,14 @@ def test_plot_bland_altman_kde_clipped_when_ci_wider_than_data():
     assert ba.loa_upper_ci[1] > float(diff.max()) or ba.loa_lower_ci[0] < float(diff.min())
 
     fig = ak_plots.plot_bland_altman(diff, mean, ba=ba, show_marginal=True)
+    _assert_valid_figure(fig)
     kde_trace = next(tr for tr in fig.data if tr.name == "KDE")
-    assert float(np.min(kde_trace.y)) == pytest.approx(float(diff.min()))
-    assert float(np.max(kde_trace.y)) == pytest.approx(float(diff.max()))
-    assert fig.layout.yaxis.range[0] < ba.loa_lower_ci[0]
-    assert fig.layout.yaxis.range[1] > ba.loa_upper_ci[1]
+    expected_lo = min(float(diff.min()), float(ba.loa_lower_ci[0]))
+    expected_hi = max(float(diff.max()), float(ba.loa_upper_ci[1]))
+    assert float(np.min(kde_trace.y)) == pytest.approx(expected_lo)
+    assert float(np.max(kde_trace.y)) == pytest.approx(expected_hi)
+    assert fig.layout.yaxis.range[0] < expected_lo
+    assert fig.layout.yaxis.range[1] > expected_hi
 
 
 def test_plot_bland_altman_flagged_mask_uses_red_and_validates():
@@ -305,24 +355,25 @@ def test_plot_bland_altman_precomputed_ba_and_heavy_tail_badge():
 
 @pytest.mark.parametrize("theme_name", ["dark", "light"])
 def test_plot_variance_components_with_and_without_bayes(theme_name):
-    go = pytest.importorskip("plotly.graph_objects")
+    pytest.importorskip("plotly.graph_objects")
     diff, _, subject, _, _ = _sample_ba_data()
     vc = ak.variance_components(diff, subject)
 
     fig = ak_plots.plot_variance_components(vc, unit="mL", theme=theme_name)
-    assert isinstance(fig, go.Figure)
-    assert fig.layout.paper_bgcolor == ak_plots.AGREEKIT_THEMES[theme_name].paper_bg
+    _assert_valid_figure(fig, theme_name=theme_name)
     ann_text = " ".join(a.text for a in fig.layout.annotations if a.text)
     assert "ICC" in ann_text
     assert "Between-subject" in ann_text
     assert "Within-subject" in ann_text
-    assert "recruit more people" in ann_text
-    assert "collect more repeats" in ann_text
+    assert "Describes how total disagreement splits across people (between)" in ann_text
+    assert "repeat measurements (within)." in ann_text
+    assert "recruit more people" not in ann_text
+    assert "collect more repeats" not in ann_text
 
     fig_bayes = ak_plots.plot_variance_components(
         vc, unit="mL", theme=theme_name, bayes_summary=_make_bayes_summary()
     )
-    assert isinstance(fig_bayes, go.Figure)
+    _assert_valid_figure(fig_bayes, theme_name=theme_name)
     assert fig_bayes.layout.yaxis3 is not None
     bayes_ann = " ".join(a.text for a in fig_bayes.layout.annotations if a.text)
     assert "Bayes" in bayes_ann
@@ -330,7 +381,7 @@ def test_plot_variance_components_with_and_without_bayes(theme_name):
 
 @pytest.mark.parametrize("theme_name", ["dark", "light"])
 def test_plot_sadler_variance_accepts_fit_and_sadler_result(theme_name):
-    go = pytest.importorskip("plotly.graph_objects")
+    pytest.importorskip("plotly.graph_objects")
     rng = np.random.default_rng(sum(map(ord, "agreekit-sadler-plot")))
     ref = np.linspace(10.0, 120.0, 160)
     sd_true = np.sqrt(1.0 + 0.002 * ref**2)
@@ -339,27 +390,28 @@ def test_plot_sadler_variance_accepts_fit_and_sadler_result(theme_name):
 
     fit = ak.fit_variance_function(diff, ref, model="rocke_lorenzato")
     fig_fit = ak_plots.plot_sadler_variance(fit, ref, diff, x_label="Reference", unit="bpm", theme=theme_name)
-    assert isinstance(fig_fit, go.Figure)
-    assert fig_fit.layout.paper_bgcolor == ak_plots.AGREEKIT_THEMES[theme_name].paper_bg
+    _assert_valid_figure(fig_fit, theme_name=theme_name)
     ann_text = " ".join(a.text for a in fig_fit.layout.annotations if a.text)
     assert "BREUSCH–PAGAN" in ann_text
-    assert "Sadler SD @" in ann_text
+    assert "Sadler SD curve" in ann_text
+    assert "Sadler SD @" not in ann_text
     assert "bpm" in ann_text
     assert "Homoscedastic" in ann_text
 
     sadler = ak.sadler_bland_altman(ref, test, model="rocke_lorenzato")
     fig_sadler = ak_plots.plot_sadler_variance(sadler, ref, diff, theme=theme_name)
-    assert isinstance(fig_sadler, go.Figure)
+    _assert_valid_figure(fig_sadler, theme_name=theme_name)
 
 
 @pytest.mark.parametrize("theme_name", ["dark", "light"])
 def test_plot_aggressor_bounds_single_breach_and_mapping(theme_name):
-    go = pytest.importorskip("plotly.graph_objects")
+    pytest.importorskip("plotly.graph_objects")
     res = ak.aggressor_metrics(n_total=1000, n_false_alarms=2, n_gated=120)
 
     # Breach: gated upper bound > 2%
     fig_breach = ak_plots.plot_aggressor_bounds(res, target_rate=0.02, theme=theme_name)
-    assert isinstance(fig_breach, go.Figure)
+    _assert_valid_figure(fig_breach, theme_name=theme_name)
+    theme = ak_plots.AGREEKIT_THEMES[theme_name]
     ann_text = " ".join(a.text for a in fig_breach.layout.annotations if a.text)
     assert "Gated False Alarm" in ann_text or any(
         "Gated False Alarm" in str(tr.y) for tr in fig_breach.data
@@ -369,16 +421,21 @@ def test_plot_aggressor_bounds_single_breach_and_mapping(theme_name):
     marker_colors = [
         tr.marker.color for tr in fig_breach.data if hasattr(tr, "marker") and tr.marker and tr.marker.color
     ]
-    assert ak_plots.AGREEKIT_THEMES[theme_name].alert in marker_colors
+    assert theme.alert in marker_colors
+    # Neutral KPI (Suppression Efficiency) uses cool accent, not pass green or teal
+    assert f"color:{theme.accent}" in ann_text
+    assert theme.good not in fig_breach.to_json()
 
-    # Passing: high target rate
+    # Passing: high target rate uses semantic pass green
     fig_pass = ak_plots.plot_aggressor_bounds(res, target_rate=0.15, theme=theme_name)
+    _assert_valid_figure(fig_pass, theme_name=theme_name)
     assert "WITHIN" in fig_pass.layout.title.text
+    assert theme.good in fig_pass.layout.title.text
 
     # Zero-gated edge case
     zero_gate = ak.aggressor_metrics(n_total=500, n_false_alarms=0, n_gated=0)
     fig_zero = ak_plots.plot_aggressor_bounds(zero_gate, target_rate=0.05, theme=theme_name)
-    assert isinstance(fig_zero, go.Figure)
+    _assert_valid_figure(fig_zero, theme_name=theme_name)
 
     # Multi-scenario mapping
     fig_map = ak_plots.plot_aggressor_bounds(
@@ -386,7 +443,7 @@ def test_plot_aggressor_bounds_single_breach_and_mapping(theme_name):
         target_rate=0.03,
         theme=theme_name,
     )
-    assert isinstance(fig_map, go.Figure)
+    _assert_valid_figure(fig_map, theme_name=theme_name)
     assert "2 scenarios" in fig_map.layout.title.text
 
 
@@ -412,3 +469,165 @@ def test_save_gallery_html_writes_self_contained_page(tmp_path):
 
     with pytest.raises(ValueError, match="empty"):
         ak_plots.save_gallery_html([], tmp_path / "empty.html")
+
+
+# ---------------------------------------------------------------------------
+# Stress tests across diverse data processes (both themes)
+# ---------------------------------------------------------------------------
+
+
+def _make_stress_dataset(regime: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    rng = np.random.default_rng(sum(map(ord, f"agreekit-stress-{regime}")))
+    if regime == "tiny_n3":
+        return np.array([0.1, -0.2, 0.4]), np.array([50.0, 70.0, 90.0]), np.arange(3)
+    if regime == "single_obs_per_subject":
+        mean = rng.uniform(40.0, 120.0, size=18)
+        diff = rng.normal(0.5, 1.4, size=18)
+        return diff, mean, np.arange(18)
+    if regime == "constant_zero":
+        subject = np.repeat(np.arange(6), 4)
+        mean = np.linspace(50.0, 100.0, 24)
+        diff = np.zeros(24)
+        return diff, mean, subject
+    if regime == "discrete_integer":
+        subject = np.repeat(np.arange(15), 6)
+        ref = rng.integers(55, 85, size=90).astype(float)
+        diff = rng.choice([-2.0, -1.0, 0.0, 0.0, 0.0, 1.0, 2.0], size=90)
+        mean = ref + 0.5 * diff
+        return diff, mean, subject
+    if regime == "heavy_tailed_skewed_bimodal":
+        subject = np.repeat(np.arange(40), 5)
+        base = np.concatenate(
+            [rng.normal(-1.2, 0.4, size=110), rng.normal(2.0, 0.5, size=82)]
+        )
+        # Extreme skewed tail spikes ensure excess kurtosis > 10
+        spikes = np.array([18.0, 26.0, 34.0, 42.0, 51.0, -15.0, 29.0, 38.0])
+        diff = np.concatenate([base, spikes])
+        rng.shuffle(diff)
+        mean = rng.uniform(45.0, 145.0, size=200)
+        assert float(stats.kurtosis(diff, fisher=True, bias=False)) > 10.0
+        return diff, mean, subject
+    raise ValueError(f"Unknown stress regime: {regime}")
+
+
+@pytest.mark.parametrize("theme_name", ["dark", "light"])
+@pytest.mark.parametrize(
+    "regime",
+    [
+        "tiny_n3",
+        "single_obs_per_subject",
+        "constant_zero",
+        "discrete_integer",
+        "heavy_tailed_skewed_bimodal",
+    ],
+)
+def test_stress_bland_altman_and_variance_components(theme_name, regime):
+    pytest.importorskip("plotly.graph_objects")
+    diff, mean, subject = _make_stress_dataset(regime)
+    show_contours = True if regime == "constant_zero" else "auto"
+
+    fig_ba = ak_plots.plot_bland_altman(
+        diff,
+        mean,
+        subject,
+        theme=theme_name,
+        show_marginal=True,
+        show_contours=show_contours,
+    )
+    _assert_valid_figure(fig_ba, theme_name=theme_name)
+    if regime == "tiny_n3":
+        assert "N = 3 &lt; 30" in fig_ba.layout.title.text
+    if regime == "heavy_tailed_skewed_bimodal":
+        assert "kurtosis" in fig_ba.layout.title.text.lower()
+
+    vc = ak.variance_components(diff, subject)
+    fig_vc = ak_plots.plot_variance_components(vc, theme=theme_name)
+    _assert_valid_figure(fig_vc, theme_name=theme_name)
+    if regime in {"tiny_n3", "single_obs_per_subject"}:
+        assert "within unseparable" in fig_vc.layout.title.text
+
+
+@pytest.mark.parametrize("theme_name", ["dark", "light"])
+def test_stress_large_n_10000_contours_fast(theme_name):
+    pytest.importorskip("plotly.graph_objects")
+    rng = np.random.default_rng(sum(map(ord, "agreekit-stress-n10000")))
+    n = 10_000
+    subject = np.repeat(np.arange(200), 50)
+    mean = rng.uniform(50.0, 150.0, size=n)
+    diff = rng.normal(0.3, 1.5, size=n)
+    ba = ak.bland_altman(diff, subject, n_boot=200, seed=42)
+
+    t0 = time.perf_counter()
+    fig = ak_plots.plot_bland_altman(
+        diff,
+        mean,
+        subject,
+        ba=ba,
+        theme=theme_name,
+        show_marginal=True,
+        show_contours="auto",
+    )
+    elapsed = time.perf_counter() - t0
+    _assert_valid_figure(fig, theme_name=theme_name)
+    assert any(tr.type == "contour" for tr in fig.data)
+    assert elapsed < 5.0, f"plot_bland_altman(n=10,000) took too long: {elapsed:.2f}s"
+
+
+@pytest.mark.parametrize("theme_name", ["dark", "light"])
+@pytest.mark.parametrize("regime", ["tiny_n3", "constant_zero", "discrete_integer", "heavy_tailed_skewed_bimodal", "decreasing_neg_f"])
+def test_stress_sadler_variance(theme_name, regime):
+    pytest.importorskip("plotly.graph_objects")
+    if regime == "decreasing_neg_f":
+        u = np.linspace(10.0, 100.0, 80)
+        rng = np.random.default_rng(sum(map(ord, "agreekit-sadler-neg")))
+        diff = rng.normal(0.0, np.maximum(4.5 - 0.04 * u, 0.2))
+        vf = ak.VarianceFunctionFit(
+            model="linear",
+            params=np.array([25.0, -0.4]),
+            covariance=np.array([[1.0, 0.0], [0.0, 1e-4]]),
+            exponent=1.0,
+            dispersion=1.0,
+            n_obs=u.size,
+            n_params=2,
+            confidence=0.95,
+            converged=True,
+            n_iter=1,
+            neg_log_likelihood=0.0,
+        )
+    else:
+        diff, u, _ = _make_stress_dataset(regime)
+        vf = ak.VarianceFunctionFit(
+            model="rocke_lorenzato",
+            params=np.array([max(float(np.var(diff, ddof=1)), 0.0), 0.001 if regime != "constant_zero" else 0.0]),
+            covariance=np.diag([0.01, 1e-6]),
+            exponent=2.0,
+            dispersion=1.0,
+            n_obs=u.size,
+            n_params=2,
+            confidence=0.95,
+            converged=True,
+            n_iter=1,
+            neg_log_likelihood=0.0,
+        )
+
+    fig = ak_plots.plot_sadler_variance(vf, u, diff, theme=theme_name)
+    _assert_valid_figure(fig, theme_name=theme_name)
+    ann_text = " ".join(a.text for a in fig.layout.annotations if a.text)
+    assert "Sadler SD curve" in ann_text
+    assert "Sadler SD @" not in ann_text
+    if regime == "decreasing_neg_f":
+        assert "f(U) &lt; 0" in fig.layout.title.text
+
+
+@pytest.mark.parametrize("theme_name", ["dark", "light"])
+def test_stress_aggressor_zero_gated_and_all_passing(theme_name):
+    pytest.importorskip("plotly.graph_objects")
+    zero_gated = ak.aggressor_metrics(n_total=250, n_false_alarms=0, n_gated=0)
+    fig_zero = ak_plots.plot_aggressor_bounds(zero_gated, target_rate=0.05, theme=theme_name)
+    _assert_valid_figure(fig_zero, theme_name=theme_name)
+    assert "EXCEEDS" in fig_zero.layout.title.text
+
+    zero_pass = ak.aggressor_metrics(n_total=250, n_false_alarms=0, n_gated=250)
+    fig_pass = ak_plots.plot_aggressor_bounds(zero_pass, target_rate=0.05, theme=theme_name)
+    _assert_valid_figure(fig_pass, theme_name=theme_name)
+    assert "WITHIN" in fig_pass.layout.title.text
