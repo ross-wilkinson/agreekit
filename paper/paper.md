@@ -1,5 +1,5 @@
 ---
-title: 'agreekit: Repeated-Measures and Hierarchical Bayesian Agreement Statistics in Python'
+title: 'agreekit: Repeated-measures agreement analysis in Python with optional Bayesian workflows'
 tags:
   - Python
   - agreement
@@ -9,36 +9,53 @@ tags:
   - wearable validation
 authors:
   - name: Ross D. Wilkinson
+    orcid: 0000-0003-1439-7742
     affiliation: 1
 affiliations:
   - name: Independent Researcher
     index: 1
-date: 22 December 2026
+date: 24 December 2026
 bibliography: paper.bib
 ---
 
 # Summary
 
-`agreekit` is a Python package for statistical agreement and method-comparison analysis in measurement-validation studies where multiple paired observations are collected per subject. It pairs classical repeated-measures Bland–Altman estimators and exact parametric limits-of-agreement (LoA) intervals with subject-level cluster bootstrapping, heteroscedastic variance-function modeling, study-sizing utilities, and an optional hierarchical Bayesian backend (`agreekit[bayes]`). The package serves as the open-source analysis counterpart to [Open Wearable Validation](https://openwearablevalidation.org), closing the loop between pre-study precision sizing and post-study reporting on identical estimands.
+`agreekit` is a Python package for statistical agreement analysis in repeated-measures validation studies. It pairs classical variance-component Bland–Altman estimators and exact parametric limits of agreement (LoA) with subject-level cluster bootstrapping. The package also provides heteroscedastic variance-function modeling, non-inferiority study sizing, and ready-to-publish reporting scorecards. Optional extras add hierarchical Bayesian workflows (`agreekit[bayes]`) and interactive Plotly graphics (`agreekit[viz]`). Built as the open-source analysis engine for [Open Wearable Validation](https://openwearablevalidation.org), `agreekit` aligns pre-study sample-size planning with post-study evaluation on identical estimands.
 
 # Statement of Need
 
-Clinical and wearable validation studies routinely collect repeated paired measurements from each participant. Analyzing those rows as independent observations remains pervasive in applied work, severely understating uncertainty because within-subject clustering reduces the effective sample size ($n_\text{eff}$). Even when analysts adopt repeated-measures variance decomposition [@Bland2007] and exact parametric LoA intervals [@Carkeet2015] for classical Bland–Altman analysis [@Bland1986], three practical gaps remain in small-sample and real-world physiological studies:
+Clinical and wearable validation studies routinely record multiple paired measurements from each participant. Treating those repeated rows as independent observations remains common in applied research. That error inflates effective sample size and produces anti-conservative confidence intervals. Classical solutions decompose variance into between- and within-subject components [@Bland2007] and compute exact parametric LoA intervals [@Carkeet2015] for Bland–Altman analysis [@Bland1986]. Even with those estimators, three practical gaps persist in physiological validation studies.
 
-1. **Small-sample cluster bootstrap collapse:** In a Monte Carlo audit anchored to @Bland2007 Table 1 parameters ($\text{bias}=0.60$, $\sigma_\text{between}=0.90$, $\sigma_\text{within}=0.41$, $\text{ICC}=0.83$) with unbalanced replicates ($m_i \sim \text{Uniform}\{2,\dots,7\}$ across $1,600$ simulated datasets), ignoring subject clustering yielded only `64.5%` bias coverage at $N=8$ and `65.2%` at $N=40$. Subject-level percentile cluster bootstrapping (`agreekit.bootstrap`) also severely undercovered at small $N$ (`86.8%` on bias, `73.5%` on $\sigma_\text{total}$, and `76.0% / 77.5%` on lower/upper LoA at $N=8$; `79.8% / 85.2%` on LoA at $N=12$), with misses concentrated almost entirely on the optimistic outer side (`24.0%` low vs. `0.0%` high for lower LoA at $N=8$). By contrast, a non-centered hierarchical Bayesian Normal model (`agreekit.bayes`) with 95% equal-tailed intervals restored near-nominal coverage at $N=8$ (`94.2%` bias, `91.5%` $\sigma_\text{total}$, `93.2% / 93.8%` LoA) while producing `24%` narrower LoA intervals than @Carkeet2015 evaluated at $N$ subjects.
-2. **Heavy-tailed sensor artifacts:** On the public PhysioNet BIDMC dataset (`53` ICU patients, `PULSE - HR`, $1,740$ 15-s subsampled paired rows alongside the `25,361`-row 1-Hz reference) [@Pimentel2017], photoplethysmogram (PPG) dropouts up to `-39 bpm` produced an excess kurtosis of `44.7`. A Gaussian hierarchical model inflated $\sigma_\text{within}$ to `3.321 bpm` (versus scaled MAD `1.48 bpm`) and failed LOO-PIT calibration (max `|ΔECDF| = 0.212`). Switching to a hierarchical Student-$t$ likelihood estimated $\nu = 1.46$ (94% HDI `[1.32, 1.60]`), improved out-of-sample predictive fit by $\Delta\text{ELPD}_\text{LOO} = +1,069$ ($\Delta\text{SE} = 116.0$) [@Vehtari2017], cut LOO-PIT miscalibration to `0.048`, and shielded subject-level bias estimates from dropout spikes.
-3. **Heteroscedastic agreement:** On BIDMC, disagreement scale decreased at higher heart rates (`agreekit.breusch_pagan_test` $\chi^2 = 857.0$, $p = 2.23 \times 10^{-188}$ on mean heart rate; $\chi^2 = 166.8$, $p = 3.61 \times 10^{-38}$ on ECG reference heart rate). A location-scale Student-$t$ extension further captured this negative log-scale slope (`log_sigma_b = -0.088`, 94% HDI `[-0.145, -0.029]`, $P(b < 0) = 0.9968$).
+First, sample sizes are often small ($N = 8$ to $20$ subjects) and replicate counts unbalanced. Under those conditions, percentile subject-cluster bootstrapping severely undercovers variance components and LoA bounds. Missed intervals also concentrate on the optimistic outer tail, which overstates device agreement.
+
+Second, wearable sensors suffer heavy-tailed dropout artifacts. A small fraction of large spikes inflates Gaussian within-subject standard deviation. That inflation widens normal-theory LoA bands while leaving predictive calibration poor.
+
+Third, measurement spread often changes across signal magnitude. Constant-variance LoA bands become too wide in one operating range and too narrow in another [@Sadler2019]. In addition, plotting spread against the pair mean can create spurious proportional slope when device noise exceeds reference noise [@Sadler2019].
+
+`agreekit` addresses all three gaps in one lightweight package with built-in runtime guardrails.
+
+# Software Design and Capabilities
+
+The core package (`pip install agreekit`) depends only on `numpy`, `scipy`, and `pandas`. Every public function accounts for subject clustering and warns when classical approximations fail. Specifically, `agreekit` warns when percentile cluster bootstrap runs below $N = 30$ subjects. It also warns when Normal LoAs run on heavy-tailed data ($n \ge 20$ and excess kurtosis $> 3.0$).
+
+Core modules organize five analytical workflows.
+
+- **Repeated-measures Bland–Altman.** Functions `variance_components`, `bland_altman`, `exact_loa_ci`, and `cluster_bootstrap` compute bias, variance components, exact non-central $t$ intervals, and subject-resampled intervals.
+- **Heteroscedastic agreement.** Functions `fit_variance_function`, `breusch_pagan_test`, and `sadler_bland_altman` model magnitude-dependent spread across either the pair mean or reference axis [@Sadler2019].
+- **Equivalence and study sizing.** Functions `tost`, `sample_size_paired_non_inferiority`, `bayesian_assurance`, and `predecessor_power_prior` link clustered non-inferiority testing with assurance-based power planning.
+- **Non-parametric and scorecard reporting.** `paired_cliffs_delta` quantifies ordinal dominance, while `aggressor` tools (`aggressor_metrics`, `evaluate_aggressor`, `clopper_pearson_upper`) bound subgroup error rates. The `report` module (`agreement_table`, `launch_readiness_scorecard`, `methods_text`) formats reproducible study summaries.
+- **Optional Bayesian and visual extras.** `agreekit[bayes]` lazy-imports PyMC [@AbrilPla2023], `nutpie`, and ArviZ for hierarchical Normal and Student-$t$ models. Users call `fit_bayesian_bland_altman`, `summarize_bayesian_ba`, and `plot_diagnostics` without MCMC overhead in standard workflows. Scale parameters use zero-avoiding `Gamma(2, 2/s)` priors, and Student-$t$ models support location-scale regression on magnitude. `agreekit[viz]` lazy-imports Plotly for `plot_bland_altman`, `plot_variance_components`, `plot_sadler_variance`, and `plot_aggressor_bounds`. `plot_bland_altman` overlays 2D `P50`/`P95` contours, wider-bound marginal kernel density estimates, and single-mode frequentist or Bayesian LoAs.
+
+# Empirical Validation and Verification
+
+A Monte Carlo simulation anchored to @Bland2007 ($\text{bias}=0.60$, $\sigma_\text{between}=0.90$, $\sigma_\text{within}=0.41$, $\text{ICC}=0.83$) tested unbalanced replicates ($m_i \sim \text{Uniform}\{2,\dots,7\}$). Across $R = 400$ datasets per $N \in \{8, 12, 20, 40\}$, ignoring clustering yielded `64.5%` bias coverage at $N = 8$ and `65.2%` at $N = 40$. Percentile cluster bootstrap covered `73.2%` on $\sigma_\text{between}$ and `76.0%–77.5%` on LoAs at $N = 8$. It covered `79.2%` on $\sigma_\text{total}$ at $N = 12$ and `88.8%` at $N = 40$. Most missed bootstrap intervals fell on the optimistic outer side. Hierarchical Bayes (`95%` equal-tailed intervals) reached `93.0%–95.5%` LoA coverage across $N = 12$ to $40$. At $N = 8$, it achieved `93.2%–93.8%` LoA coverage while staying `24%–28%` narrower than @Carkeet2015 exact bounds.
 
 ![Empirical 95% interval coverage and mean width across subject counts under unbalanced repeated measures.](../reports/case-study-1-small-n/coverage_plot.png)
 
-![Out-of-sample PSIS-LOO model comparison on the PhysioNet BIDMC dataset comparing Normal, Student-t, and location-scale Student-t hierarchical models.](../reports/case-studies-2-3-bidmc/model_comparison.png)
+Real-world behavior was evaluated on the public PhysioNet BIDMC dataset (`v1.0.0`, `53` ICU patients) [@Pimentel2017]. The evaluation analyzed `1,740` paired `PULSE − HR` rows sampled every `15` s alongside `25,361` 1-Hz rows. Photoplethysmogram dropouts created heavy tails with an excess kurtosis of `44.7`. A hierarchical Student-$t$ model beat the Normal model by $\Delta\text{ELPD}_\text{LOO} = +1,068.7 \pm 116.0$ [@Vehtari2017]. With a location-scale extension, it also cut `LOO-PIT max |ΔECDF|` by `4.8×` (`0.212` down to `0.044`). The learned tail index $\nu = 1.46$ (`94%` HDI `[1.32, 1.60]`) implies infinite theoretical variance, making predictive quantiles essential. Student-$t$ shrinkage also shielded subject-level bias estimates from extreme sensor dropouts. Disagreement spread decreased at higher heart rates ($P(b < 0) = 0.9968$). Breusch–Pagan tests confirmed that trend on both the pair mean ($\chi^2 = 857.0$) and ECG reference axes ($\chi^2 = 166.8$, $p = 3.61 \times 10^{-38}$).
 
-# Software Overview
+![Out-of-sample PSIS-LOO model comparison and LOO-PIT calibration on the PhysioNet BIDMC dataset.](../reports/case-studies-2-3-bidmc/model_comparison.png)
 
-`agreekit` keeps its core installation lightweight (`numpy`, `scipy`, and `pandas` only) while isolating probabilistic modeling behind an optional `agreekit[bayes]` extra powered by PyMC [@AbrilPla2023], `nutpie`, and ArviZ. Key capabilities include:
-
-- **Cluster-aware tabular reporting (`agreement_table`, `methods_text`):** Computes bias, repeated-measures variance components [@Bland2007], exact non-central $t$ LoA intervals [@Carkeet2015], subject cluster-bootstrap intervals, RMSE ($A_\text{rms}$), MAE, absolute-error quantiles, tolerance rates, and effective sample size ($n_\text{eff}$).
-- **Specialized frequentist modules:** Provides heteroscedastic variance-function Bland–Altman (`sadler_bland_altman`, `breusch_pagan_test`), categorical agreement (`classification_table`, `confusion_matrix`), clustered equivalence/non-inferiority testing (`tost`, `bayesian_assurance`, `predecessor_power_prior`), detection capability, and precision study-sizing tools (`bias_margin`, `loa_margin`) aligned with [Open Wearable Validation](https://openwearablevalidation.org).
-- **Hierarchical Bayesian Bland–Altman (`agreekit.bayes`):** `fit_bayesian_bland_altman` and `summarize_bayesian_ba` implement non-centered Normal and Student-$t$ hierarchical models with `Gamma(2, 2/s)` zero-avoiding scale priors and lazy imports so standard workflows incur zero MCMC overhead.
+Software correctness is verified by a core test suite (`220 passed, 3 skipped`) and `6` PyMC/ArviZ integration tests. Testing includes `120`-case randomized fuzzing across public APIs. It also cross-checks calculations against hand-coded ANOVA, `scipy.stats.beta.ppf`, OLS Breusch–Pagan regressions, and `300,000`-draw Monte Carlo assurance.
 
 # References
