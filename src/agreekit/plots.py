@@ -559,8 +559,8 @@ def plot_bland_altman(
         ``len(diff) >= 250``; pass ``True`` or ``False`` to force on or off.
     flagged
         Optional 1D boolean mask marking points to highlight in alert red.
-        When ``None`` (default), points outside 95% LoA use calm hollow rings
-        rather than alarmist red styling.
+        When ``None`` (default), all observations render uniformly without
+        visual distinction around the LoA lines.
     bayes_summary
         Optional :class:`agreekit.bayes.BayesianBlandAltmanSummary` (or dict with
         matching keys) to display posterior mean and HDI bands.
@@ -619,17 +619,7 @@ def plot_bland_altman(
     b_family, b_hdi_prob, b_k = _extract_bayes_meta(bayes_summary) if has_bayes else ("", 0.94, None)
     hdi_pct = f"{100 * b_hdi_prob:.0f}%"
 
-    # Identify outside-LoA points calmly (~5% fall outside 95% LoA by definition)
-    if bayes_only:
-        assert b_lo is not None and b_hi is not None
-        active_lo, active_hi = b_lo["mean"], b_hi["mean"]
-    else:
-        active_lo, active_hi = ba.loa_lower, ba.loa_upper
-    out_mask = (d < active_lo) | (d > active_hi)
-    n_out = int(np.sum(out_mask))
-    pct_out = 100.0 * n_out / d.size
-    in_plot_mask = (~out_mask) & (~flagged_mask)
-    out_plot_mask = out_mask & (~flagged_mask)
+    obs_mask = ~flagged_mask
 
     # Compute KDE / y extents as wider of observed data vs. outer displayed CI/HDI bounds on each end
     outer_lo_candidates = [float(d.min())]
@@ -667,10 +657,6 @@ def plot_bland_altman(
 
     # Diagnostic subtitle badges (alert red strictly for warnings or explicit flags)
     parts = [f"n = {vc.n_obs:,}", f"{vc.n_subjects:,} subjects"]
-    if n_out > 0:
-        parts.append(f"{n_out} outside LoA ({pct_out:.1f}%)")
-    else:
-        parts.append("0 outside LoA")
     if n_flagged > 0:
         parts.append(_badge_span(f"{n_flagged} flagged", t.alert, t.alert_band))
 
@@ -784,34 +770,27 @@ def plot_bland_altman(
         _hline(ba.loa_lower, t.accent, 1.8, "dash")
         _hline(ba.bias, t.text, 2.3, "solid")
 
-    # 4. Data points (gentle alpha underneath contours; calm hollow rings outside LoA)
+    # 4. Data points (gentle alpha underneath contours; uniform styling for all unflagged points)
     if has_contours:
         in_size, in_opacity, in_bw = 4.6, 0.30, 0.0
-        out_size, out_opacity, out_bw = 5.8, 0.72, 1.3
         flag_size, halo_size = 7.6, 16.5
     elif d.size <= 120:
         in_size, in_opacity, in_bw = 8.0, 0.80, 0.65
-        out_size, out_opacity, out_bw = 8.6, 0.90, 1.65
         flag_size, halo_size = 9.0, 18.5
     elif d.size <= 600:
         in_size, in_opacity, in_bw = 6.2, 0.60, 0.45
-        out_size, out_opacity, out_bw = 7.2, 0.84, 1.5
         flag_size, halo_size = 8.0, 17.0
     else:
         in_size, in_opacity, in_bw = 4.6, 0.34, 0.0
-        out_size, out_opacity, out_bw = 5.8, 0.76, 1.35
         flag_size, halo_size = 7.6, 16.5
 
-    if np.any(in_plot_mask):
-        in_custom = np.column_stack(
-            [subj_labels[in_plot_mask], np.full(int(np.sum(in_plot_mask)), "Inside LoA", dtype=object)]
-        )
+    if np.any(obs_mask):
         _add(
             go.Scatter(
-                x=m[in_plot_mask],
-                y=d[in_plot_mask],
+                x=m[obs_mask],
+                y=d[obs_mask],
                 mode="markers",
-                customdata=in_custom,
+                customdata=subj_labels[obs_mask],
                 marker={
                     "size": in_size,
                     "color": t.scatter_in,
@@ -819,37 +798,9 @@ def plot_bland_altman(
                     "line": {"width": in_bw, "color": t.scatter_in_border},
                 },
                 hovertemplate=(
-                    "<b>Subject</b>: %{customdata[0]}<br>"
+                    "<b>Subject</b>: %{customdata}<br>"
                     f"<b>Mean</b>: %{{x:.2f}}{us}<br>"
-                    f"<b>Diff</b>: %{{y:+.2f}}{us}<br>"
-                    f"<b>Status</b>: <span style='color:{t.accent}'>%{{customdata[1]}}</span>"
-                    "<extra></extra>"
-                ),
-                showlegend=False,
-            )
-        )
-
-    if np.any(out_plot_mask):
-        out_custom = np.column_stack(
-            [subj_labels[out_plot_mask], np.full(int(np.sum(out_plot_mask)), "Outside LoA", dtype=object)]
-        )
-        _add(
-            go.Scatter(
-                x=m[out_plot_mask],
-                y=d[out_plot_mask],
-                mode="markers",
-                customdata=out_custom,
-                marker={
-                    "size": out_size,
-                    "color": "rgba(0,0,0,0)",
-                    "opacity": out_opacity,
-                    "line": {"width": out_bw, "color": t.scatter_out_border},
-                },
-                hovertemplate=(
-                    "<b>Subject</b>: %{customdata[0]}<br>"
-                    f"<b>Mean</b>: %{{x:.2f}}{us}<br>"
-                    f"<b>Diff</b>: %{{y:+.2f}}{us}<br>"
-                    f"<b>Status</b>: <span style='color:{t.muted}'>%{{customdata[1]}}</span>"
+                    f"<b>Diff</b>: %{{y:+.2f}}{us}"
                     "<extra></extra>"
                 ),
                 showlegend=False,
@@ -917,14 +868,12 @@ def plot_bland_altman(
                 showlegend=False,
             )
         )
-        flag_labels = np.where(out_mask[flagged_mask], "Flagged (outside LoA)", "Flagged")
-        flag_custom = np.column_stack([subj_labels[flagged_mask], flag_labels])
         _add(
             go.Scatter(
                 x=m[flagged_mask],
                 y=d[flagged_mask],
                 mode="markers",
-                customdata=flag_custom,
+                customdata=subj_labels[flagged_mask],
                 marker={
                     "size": flag_size,
                     "color": t.alert,
@@ -932,10 +881,10 @@ def plot_bland_altman(
                     "line": {"width": 1.0, "color": t.paper_bg},
                 },
                 hovertemplate=(
-                    "<b>Subject</b>: %{customdata[0]}<br>"
+                    "<b>Subject</b>: %{customdata}<br>"
                     f"<b>Mean</b>: %{{x:.2f}}{us}<br>"
                     f"<b>Diff</b>: %{{y:+.2f}}{us}<br>"
-                    f"<b>Status</b>: <span style='color:{t.alert}'><b>%{{customdata[1]}}</b></span>"
+                    f"<b>Status</b>: <span style='color:{t.alert}'><b>Flagged</b></span>"
                     "<extra></extra>"
                 ),
                 showlegend=False,
@@ -1158,13 +1107,10 @@ def plot_bland_altman(
             )
 
     # Whisper-quiet inline key strip at bottom-left (replaces boxed legend)
+    n_unflagged = int(np.sum(obs_mask))
     key_parts = [
-        f"<span style='color:{t.accent}'>●</span> Inside LoA ({int(np.sum(~out_mask)):,})",
+        f"<span style='color:{t.accent}'>●</span> Observations ({n_unflagged:,})",
     ]
-    if n_out > 0:
-        key_parts.append(
-            f"<span style='color:{t.scatter_out_border}'>○</span> Outside LoA ({n_out:,})"
-        )
     if n_flagged > 0:
         key_parts.append(
             f"<span style='color:{t.alert}'>●</span> Flagged ({n_flagged:,})"

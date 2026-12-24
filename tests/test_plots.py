@@ -67,7 +67,7 @@ def _sample_ba_data():
     u = rng.normal(0.0, 0.9, size=12)
     ref = rng.uniform(50.0, 120.0, size=60)
     diff = 0.6 + u[subject] + rng.normal(0.0, 0.4, size=60)
-    # Inject one clear out-of-LoA point so signal-coral trace is exercised
+    # Include one point beyond the upper LoA to verify uniform observation styling
     diff[0] = 5.5
     mean = ref + 0.5 * diff
     return diff, mean, subject, ref, ref + diff
@@ -202,19 +202,24 @@ def test_plot_bland_altman_themes_and_bayes_overlay(theme_name):
     assert sum(1 for tr in cmp_lines if tr.line.color == theme.text) == 1
     assert sum(1 for tr in cmp_lines if tr.line.color == theme.secondary) == 3
 
-    # Outside-LoA points use calm hollow rings (NO alert red or coral when flagged=None)
-    marker_colors = [
-        tr.marker.color for tr in fig.data if hasattr(tr, "marker") and tr.marker and tr.marker.color
-    ]
-    assert theme.alert not in marker_colors
-    assert theme.signal not in marker_colors
-    assert "rgba(0,0,0,0)" in marker_colors
-    out_line_colors = [
-        tr.marker.line.color
+    # All unflagged observations (inside and outside LoAs) render in one calm scatter trace
+    marker_traces = [
+        tr
         for tr in fig.data
-        if hasattr(tr, "marker") and tr.marker and tr.marker.color == "rgba(0,0,0,0)"
+        if getattr(tr, "xaxis", None) in (None, "x")
+        and tr.type == "scatter"
+        and tr.mode == "markers"
     ]
-    assert theme.scatter_out_border in out_line_colors
+    assert len(marker_traces) == 1
+    assert len(marker_traces[0].x) == diff.size
+    assert marker_traces[0].marker.color == theme.scatter_in
+    assert theme.alert not in [tr.marker.color for tr in marker_traces]
+    assert theme.signal not in [tr.marker.color for tr in marker_traces]
+    assert "rgba(0,0,0,0)" not in [tr.marker.color for tr in marker_traces]
+    assert "outside LoA" not in fig.layout.title.text
+    assert "Outside LoA" not in ann_text
+    assert "Inside LoA" not in ann_text
+    assert f"Observations ({diff.size})" in ann_text
 
     # Marginal panel is KDE-only + Normal ref + 3 Bias/LoA guide lines (no bars, no rug ticks)
     marg_traces = [tr for tr in fig.data if getattr(tr, "xaxis", None) == "x2"]
@@ -304,6 +309,7 @@ def test_plot_bland_altman_flagged_mask_uses_red_and_validates():
     assert ak_plots.AGREEKIT_THEMES["dark"].alert in marker_colors
     assert "2 flagged" in fig.layout.title.text
     ann_text = " ".join(a.text for a in fig.layout.annotations if a.text)
+    assert f"Observations ({diff.size - 2})" in ann_text
     assert "Flagged (2)" in ann_text
 
     with pytest.raises(ValueError, match="same length"):
