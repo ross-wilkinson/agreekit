@@ -30,7 +30,7 @@ Many physiological studies have small cohorts ($N = 8$ to $20$ participants) wit
 
 Wearable sensors also produce occasional dropouts and signal artifacts. A small fraction of large errors inflates the Gaussian within-subject standard deviation, widening parametric LoA bands over normal operating ranges while leaving predictive calibration poor.
 
-Measurement spread also changes with signal magnitude in many instruments, so constant-variance LoA bands are too wide in one range and too narrow in another [@Sadler2019]. `agreekit` implements Sadler's variance-function generalization to model non-constant variance across either the pair mean or a reference axis.
+Measurement spread also changes with signal magnitude in many instruments, so constant-variance LoA bands are too wide in one range and too narrow in another [@Sadler2019]. That variance-function approach complements @Bland1986 rather than contradicting it: Bland and Altman plot differences against the pair mean to inspect bias without regression-to-the-mean distortion, while Sadler models how error variance changes with magnitude across either the pair mean or a reference axis.
 
 `agreekit` handles repeated-measures, heteroscedastic, and hierarchical Bayesian estimation in one package and warns when small samples or heavy tails violate standard defaults.
 
