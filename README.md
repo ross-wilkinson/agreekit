@@ -23,6 +23,8 @@ Validation studies usually collect several paired samples per subject. Analysing
 
 ```sh
 pip install agreekit
+pip install "agreekit[bayes]"  # optional Bayesian assurance & diagnostics (PyMC/ArviZ)
+pip install "agreekit[viz]"    # optional Plotly visualization helpers
 ```
 
 For the latest unreleased changes or local development:
@@ -146,6 +148,11 @@ pytest -m "not slow" # skip simulation coverage checks
 - Subject-bootstrap intervals on the limits of agreement run slightly under nominal at small sample sizes (~90% coverage at 40 subjects in simulation). An analytic repeated-measures LoA interval (Zou 2013) is not yet implemented.
 - `agreement_table` assumes constant bias and spread across the measurement range; use `sadler_bland_altman` and `breusch_pagan_test` when variance depends on magnitude.
 - No mixed-effects or Bayesian hierarchical models, and no built-in plotting helpers.
+
+## Contributing
+
+Contributions are welcome—see [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, style checks, and pull-request guidelines.
+For a concise overview of the statistical methods and design, see the [JOSS Paper Draft](paper/paper.md).
 
 ## References
 
