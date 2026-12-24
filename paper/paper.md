@@ -26,11 +26,11 @@ bibliography: paper.bib
 
 Clinical and wearable validation studies usually collect several paired measurements from each participant. Treating those repeated rows as independent inflates the apparent sample size and narrows confidence intervals. Bland and Altman decomposed the differences into between- and within-subject variance [@Bland2007], and @Carkeet2015 derived exact parametric confidence intervals for the LoA [@Bland1986]. Even with those estimators, applied studies run into a few recurring problems.
 
-Many physiological studies have small cohorts ($N = 8$ to $20$ participants) with unequal replicate counts per person. In that regime, percentile cluster bootstrapping falls well short of nominal coverage on both variance components and LoA bounds, mostly by underestimating the outer limits.
+Many physiological studies have small cohorts ($N = 8$ to $20$ participants) with unequal replicate counts per person. In that regime, percentile cluster bootstrapping misses nominal 95% coverage on both variance components and LoA bounds, mostly by underestimating the outer limits.
 
-Wearable sensors also produce occasional dropouts and signal artifacts such as cadence lock. A small fraction of large errors inflates the Gaussian within-subject standard deviation, widening parametric LoA bands over normal operating ranges while leaving predictive calibration poor.
+Wearable sensors also produce occasional dropouts and signal artifacts. A small fraction of large errors inflates the Gaussian within-subject standard deviation, widening parametric LoA bands over normal operating ranges while leaving predictive calibration poor.
 
-Measurement spread also changes with signal magnitude in many instruments, so constant-variance LoA bands are too wide in one range and too narrow in another [@Sadler2019]. The horizontal axis matters for the same reason. @Bland1986 warned against plotting differences against either single method because regression to the mean creates a spurious slope in the bias. When a reference has far less measurement error than the test device, however, plotting against the pair mean brings the test device's error into the horizontal axis and can distort the slope instead [@Sadler2019].
+Measurement spread also changes with signal magnitude in many instruments, so constant-variance LoA bands are too wide in one range and too narrow in another [@Sadler2019]. `agreekit` implements Sadler's variance-function generalization to model non-constant variance across either the pair mean or a reference axis.
 
 `agreekit` handles repeated-measures, heteroscedastic, and hierarchical Bayesian estimation in one package and warns when small samples or heavy tails violate standard defaults.
 
