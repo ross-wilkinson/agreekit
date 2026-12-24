@@ -36,7 +36,7 @@ Measurement spread also changes with signal magnitude in many instruments, so co
 
 # Software Design
 
-The core package installs with `pip install agreekit` and avoids heavy compiled dependencies. Functions accept pre-aligned paired arrays or pandas Series (for example, columns from a long-format CSV with one row per paired observation: difference or `test`/`reference` values and a `subject` identifier), rather than raw unaligned time series. Every public estimator accounts for subject clustering. Two runtime warnings flag common failure modes: percentile cluster bootstrapping below $N = 30$ subjects, and Gaussian LoAs applied to heavy-tailed differences ($n \ge 20$ and sample excess kurtosis $> 3.0$).
+The core package installs with `pip install agreekit` and avoids heavy compiled dependencies. Functions accept pre-aligned paired arrays or pandas Series (for example, columns from a long-format CSV with one row per paired observation: difference or `test`/`reference` values and a `subject` identifier), rather than raw unaligned time series. Functions that take repeated observations account for subject clustering. Two runtime warnings flag common failure modes: percentile cluster bootstrapping below $N = 30$ subjects, and Gaussian LoAs applied to heavy-tailed differences ($n \ge 20$ and sample excess kurtosis $> 3.0$).
 
 The API breaks down into five groups:
 
