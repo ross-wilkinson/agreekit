@@ -30,13 +30,13 @@ Many physiological studies have small cohorts ($N = 8$ to $20$ participants) wit
 
 Wearable sensors also produce occasional dropouts and signal artifacts. A small fraction of large errors inflates the Gaussian within-subject standard deviation, widening parametric LoA bands over normal operating ranges while leaving predictive calibration poor.
 
-Measurement spread also changes with signal magnitude in many instruments, so constant-variance LoA bands are too wide in one range and too narrow in another [@Sadler2019]. That variance-function approach complements @Bland1986 rather than contradicting it: Bland and Altman plot differences against the pair mean to inspect bias without regression-to-the-mean distortion, while Sadler models how error variance changes with magnitude across either the pair mean or a reference axis.
+Measurement spread also changes with signal magnitude in many instruments, so constant-variance LoA bands are too wide in one range and too narrow in another [@Sadler2019]. Whereas @Bland1986 use the pair mean to inspect bias without regression-to-the-mean distortion, @Sadler2019 models how error variance changes with magnitude across either the pair mean or a reference axis.
 
 `agreekit` handles repeated-measures, heteroscedastic, and hierarchical Bayesian estimation in one package and warns when small samples or heavy tails violate standard defaults.
 
 # Software Design
 
-The core package installs with `pip install agreekit` and avoids heavy compiled dependencies. Every public estimator accounts for subject clustering. Two runtime warnings flag common failure modes: percentile cluster bootstrapping below $N = 30$ subjects, and Gaussian LoAs applied to heavy-tailed differences ($n \ge 20$ and sample excess kurtosis $> 3.0$).
+The core package installs with `pip install agreekit` and avoids heavy compiled dependencies. Functions accept pre-aligned paired arrays or pandas Series (for example, columns from a long-format CSV with one row per paired observation: difference or `test`/`reference` values and a `subject` identifier), rather than raw unaligned time series. Every public estimator accounts for subject clustering. Two runtime warnings flag common failure modes: percentile cluster bootstrapping below $N = 30$ subjects, and Gaussian LoAs applied to heavy-tailed differences ($n \ge 20$ and sample excess kurtosis $> 3.0$).
 
 The API breaks down into five groups:
 
@@ -46,7 +46,7 @@ The API breaks down into five groups:
 - **Non-parametric and subgroup error checks.** `paired_cliffs_delta` estimates ordinal dominance. The `aggressor` module (`aggressor_metrics`, `evaluate_aggressor`, `clopper_pearson_upper`) bounds subgroup error rates. The `report` module (`agreement_table`, `launch_readiness_scorecard`, `methods_text`) formats tabular output and methods text.
 - **Optional Bayesian and plotting extras.** `agreekit[bayes]` lazy-imports PyMC [@AbrilPla2023], `nutpie`, and ArviZ for hierarchical Normal and Student-$t$ models (`fit_bayesian_bland_altman`, `summarize_bayesian_ba`, `plot_diagnostics`). Scale parameters use zero-avoiding `Gamma(2, 2/s)` priors, and the Student-$t$ model supports log-linear location-scale regression on magnitude. `agreekit[viz]` lazy-imports Plotly for `plot_bland_altman`, `plot_variance_components`, `plot_sadler_variance`, and `plot_aggressor_bounds`, including 2D `P50`/`P95` density contours, marginal kernel density estimates, and single-mode frequentist or Bayesian LoAs.
 
-![Repeated-measures Bland–Altman plot generated with `agreekit.plots.plot_bland_altman` on the Bland and Altman (2007) cardiac ejection fraction dataset (frequentist 95% cluster-bootstrap CIs, marginal KDE).](../docs/assets/plot_ba2007_light_freq.png)
+![Repeated-measures Bland–Altman plot generated with `agreekit.plots.plot_bland_altman` on the Bland and Altman (2007) cardiac ejection fraction dataset (all 60 paired observations across 12 subjects using the variance-component estimator for between- and within-subject SD, with frequentist 95% cluster-bootstrap CIs and marginal KDE).](../docs/assets/plot_ba2007_light_freq.png)
 
 # Empirical Checks and Verification
 
